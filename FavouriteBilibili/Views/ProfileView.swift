@@ -2,18 +2,69 @@ import SwiftUI
 
 struct ProfileView: View {
     @EnvironmentObject private var auth: AuthStore
+
     @State private var isShowingLogin = false
+    @State private var isShowingAccounts = false
+    @State private var isShowingGroupOrder = false
     @State private var isConfirmingSignOut = false
 
     var body: some View {
         NavigationStack {
             List {
                 Section {
-                    accountSection
+                    accountCard
+                }
+
+                Section("账号") {
+                    if auth.isSignedIn {
+                        Button {
+                            isShowingAccounts = true
+                        } label: {
+                            HStack {
+                                Label("切换账号", systemImage: "arrow.left.arrow.right")
+                                    .foregroundStyle(.primary)
+                                Spacer()
+                                Text("\(auth.accounts.count) 个")
+                                    .font(.footnote)
+                                    .foregroundStyle(.secondary)
+                                Image(systemName: "chevron.right")
+                                    .font(.footnote.weight(.semibold))
+                                    .foregroundStyle(.tertiary)
+                            }
+                        }
+
+                        Button("退出当前账号", role: .destructive) {
+                            isConfirmingSignOut = true
+                        }
+                    } else {
+                        Button("登录 B 站账号") {
+                            isShowingLogin = true
+                        }
+                    }
+                }
+
+                Section("内容源") {
+                    Button {
+                        isShowingGroupOrder = true
+                    } label: {
+                        HStack {
+                            Label("分组与排序", systemImage: "list.bullet.indent")
+                                .foregroundStyle(.primary)
+                            Spacer()
+                            Text(defaultGroupHint)
+                                .font(.footnote)
+                                .foregroundStyle(.secondary)
+                            Image(systemName: "chevron.right")
+                                .font(.footnote.weight(.semibold))
+                                .foregroundStyle(.tertiary)
+                        }
+                    }
+                    LabeledContent("刷新策略", value: "每次最多 6 位 UP · 缓存 12 小时")
+                        .font(.footnote)
                 }
 
                 Section("关于") {
-                    LabeledContent("版本", value: Self.appVersion)
+                    LabeledContent("版本", value: Self.versionText)
                     NavigationLink("开源协议") {
                         LicenseView()
                     }
@@ -23,9 +74,12 @@ struct ProfileView: View {
                 }
 
                 Section {
-                    Text("本应用不收集、不上传任何数据。登录凭证仅保存在本机钥匙串（Keychain），所有请求直接发往 B 站官方接口。")
+                    Text("本应用不收集、不上传任何数据。每个账号的登录凭证单独保存在本机钥匙串（Keychain），所有请求直接发往 B 站官方接口。")
                         .font(.caption)
                         .foregroundStyle(.secondary)
+                    Text("FavouriteBilibili \(Self.versionText)")
+                        .font(.caption2)
+                        .foregroundStyle(.tertiary)
                 }
             }
             .navigationTitle("我的")
@@ -33,50 +87,77 @@ struct ProfileView: View {
                 BilibiliLoginSheet()
                     .environmentObject(auth)
             }
-            .confirmationDialog("确定要退出登录吗？", isPresented: $isConfirmingSignOut, titleVisibility: .visible) {
-                Button("退出登录", role: .destructive) {
+            .sheet(isPresented: $isShowingAccounts) {
+                AccountSheet()
+                    .environmentObject(auth)
+            }
+            .sheet(isPresented: $isShowingGroupOrder) {
+                GroupOrderSheet()
+                    .environmentObject(auth)
+            }
+            .confirmationDialog("确定要退出当前账号吗？", isPresented: $isConfirmingSignOut, titleVisibility: .visible) {
+                Button("退出", role: .destructive) {
                     auth.signOut()
                 }
                 Button("取消", role: .cancel) {}
             } message: {
-                Text("退出后将清除本机保存的登录凭证。")
+                Text(signOutMessage)
             }
         }
     }
 
-    @ViewBuilder
-    private var accountSection: some View {
-        if auth.isSignedIn {
-            HStack(spacing: 12) {
-                RemoteImage(url: auth.avatarURL, aspectRatio: 1, cornerRadius: 27)
-                    .frame(width: 54, height: 54)
+    // MARK: - 账号卡
 
-                VStack(alignment: .leading, spacing: 4) {
-                    Text(auth.displayName ?? "已登录")
-                        .font(.headline)
-                    if let level = auth.level {
-                        Text("LV\(level)")
-                            .font(.caption)
-                            .foregroundStyle(.secondary)
-                    } else if auth.isRefreshing {
-                        Text("正在同步账号信息…")
+    @ViewBuilder
+    private var accountCard: some View {
+        if auth.isSignedIn {
+            Button {
+                isShowingAccounts = true
+            } label: {
+                HStack(spacing: 12) {
+                    avatar
+
+                    VStack(alignment: .leading, spacing: 4) {
+                        HStack(spacing: 6) {
+                            Text(auth.displayName ?? "已登录")
+                                .font(.headline)
+                                .foregroundStyle(.primary)
+                                .lineLimit(1)
+                            if let level = auth.level {
+                                Text("LV\(level)")
+                                    .font(.system(size: 9, weight: .heavy))
+                                    .foregroundStyle(.orange)
+                                    .padding(.horizontal, 4)
+                                    .padding(.vertical, 1)
+                                    .overlay(
+                                        RoundedRectangle(cornerRadius: 3, style: .continuous)
+                                            .stroke(Color.orange.opacity(0.45), lineWidth: 0.8)
+                                    )
+                            }
+                        }
+
+                        Text(auth.isRefreshing ? "正在同步账号信息…" : "已登录 · 本机共 \(auth.accounts.count) 个账号")
                             .font(.caption)
                             .foregroundStyle(.secondary)
                     }
+
+                    Spacer(minLength: 0)
+
+                    Text("切换")
+                        .font(.caption.weight(.semibold))
+                        .foregroundStyle(Color("AccentColor"))
+                        .padding(.horizontal, 10)
+                        .padding(.vertical, 5)
+                        .background(Color("AccentColor").opacity(0.12), in: Capsule())
                 }
-
-                Spacer(minLength: 0)
+                .contentShape(Rectangle())
             }
-            .padding(.vertical, 6)
-
-            Button("退出登录", role: .destructive) {
-                isConfirmingSignOut = true
-            }
+            .buttonStyle(.plain)
         } else {
             VStack(alignment: .leading, spacing: 10) {
                 Text("未登录")
                     .font(.headline)
-                Text("登录后可查看关注内容与更高清晰度。凭证只保存在本机钥匙串，不会上传到任何服务器。")
+                Text("登录后首页就是你关注 UP 主的最新投稿；登录态还决定视频可用的清晰度。凭证只保存在本机钥匙串。")
                     .font(.caption)
                     .foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
@@ -92,16 +173,45 @@ struct ProfileView: View {
                         .foregroundStyle(.white)
                 }
                 .buttonStyle(.plain)
-                .padding(.top, 4)
+                .padding(.top, 2)
             }
-            .padding(.vertical, 6)
+            .padding(.vertical, 4)
         }
     }
 
-    private static var appVersion: String {
-        let version = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "1.0"
+    private var avatar: some View {
+        Group {
+            if let url = auth.avatarURL {
+                RemoteImage(url: url, aspectRatio: 1, cornerRadius: 26)
+            } else {
+                ZStack {
+                    Circle().fill(Color(uiColor: .tertiarySystemFill))
+                    Text(auth.displayName.map { String($0.prefix(1)) } ?? "B")
+                        .font(.system(size: 18, weight: .bold))
+                        .foregroundStyle(.secondary)
+                }
+            }
+        }
+        .frame(width: 52, height: 52)
+    }
+
+    // MARK: - 文案
+
+    private var defaultGroupHint: String {
+        "tab 顺序与默认页"
+    }
+
+    private var signOutMessage: String {
+        if auth.accounts.count > 1 {
+            return "只会清除当前账号的凭证，退出后会自动切到本机另一个已登录账号。"
+        }
+        return "将清除本机保存的登录凭证，下次需要重新扫码。"
+    }
+
+    static var versionText: String {
+        let version = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "1.0.0"
         let build = Bundle.main.infoDictionary?["CFBundleVersion"] as? String ?? "1"
-        return "\(version) (\(build))"
+        return "v\(version) (\(build))"
     }
 }
 

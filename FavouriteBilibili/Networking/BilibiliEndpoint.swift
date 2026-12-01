@@ -11,9 +11,14 @@ enum BilibiliEndpoint {
     case search(keyword: String, page: Int)
     case nav
 
-    private static let apiHost = "https://api.bilibili.com"
+    static let apiHost = "https://api.bilibili.com"
 
-    private static let userAgent = """
+    /// 全站统一的请求头。`FollowFeedService` 复用同一份，避免两处 UA 不一致被风控。
+    ///
+    /// 注意：**不要**再补 `Origin: https://www.bilibili.com`。
+    /// 实测带上 Origin 会被 B 站判成非浏览器请求：`nav` 直接返 -101（未登录），
+    /// `playurl` 降级成匿名档位，表现就是「明明登录了却只有 480P」。
+    static let userAgent = """
     Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.0 Mobile/15E148 Safari/604.1
     """
 
@@ -71,7 +76,6 @@ enum BilibiliEndpoint {
         request.timeoutInterval = 20
         request.setValue(Self.userAgent, forHTTPHeaderField: "User-Agent")
         request.setValue("https://www.bilibili.com/", forHTTPHeaderField: "Referer")
-        request.setValue("https://www.bilibili.com", forHTTPHeaderField: "Origin")
 
         if let cookieHeader {
             request.setValue(cookieHeader, forHTTPHeaderField: "Cookie")

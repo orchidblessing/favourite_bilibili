@@ -1,6 +1,6 @@
 import SwiftUI
 
-/// 首页推荐流卡片。
+/// 搜索 / 详情页用的竖版卡片。
 struct VideoCardView: View {
     let video: VideoSummary
 
@@ -45,5 +45,98 @@ struct VideoCardView: View {
             }
             .foregroundStyle(.secondary)
         }
+    }
+}
+
+/// 首页瀑布流卡片。
+///
+/// 和 `VideoCardView` 的区别：封面高度按条目自带的比例走（错落），
+/// 额外带 NEW 角标与 UP 头像。
+struct FeedCardView: View {
+    let video: FeedVideo
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            ZStack(alignment: .bottomLeading) {
+                RemoteImage(url: video.coverURL, aspectRatio: video.coverAspect, cornerRadius: 10)
+
+                HStack(alignment: .bottom, spacing: 6) {
+                    if video.isNew {
+                        Text("NEW")
+                            .font(.system(size: 9, weight: .heavy))
+                            .foregroundStyle(Color(red: 0.16, green: 0.04, blue: 0.07))
+                            .padding(.horizontal, 5)
+                            .padding(.vertical, 2)
+                            .background(
+                                LinearGradient(
+                                    colors: [Color(red: 1.0, green: 0.79, blue: 0.85), Color(red: 0.98, green: 0.45, blue: 0.60)],
+                                    startPoint: .topLeading,
+                                    endPoint: .bottomTrailing
+                                ),
+                                in: RoundedRectangle(cornerRadius: 4, style: .continuous)
+                            )
+                    }
+
+                    Spacer(minLength: 0)
+
+                    if !video.durationText.isEmpty {
+                        Text(video.durationText)
+                            .font(.system(size: 10, weight: .semibold))
+                            .monospacedDigit()
+                            .foregroundStyle(.white)
+                            .padding(.horizontal, 4)
+                            .padding(.vertical, 1)
+                            .background(Color.black.opacity(0.62), in: RoundedRectangle(cornerRadius: 3, style: .continuous))
+                    }
+                }
+                .padding(.horizontal, 6)
+                .padding(.bottom, 6)
+            }
+
+            Text(video.title)
+                .font(.footnote.weight(.medium))
+                .lineLimit(2)
+                .multilineTextAlignment(.leading)
+                .fixedSize(horizontal: false, vertical: true)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(.top, 7)
+
+            HStack(spacing: 5) {
+                avatar
+
+                Text(video.upName)
+                    .font(.system(size: 10.5))
+                    .lineLimit(1)
+                    .foregroundStyle(.secondary)
+
+                Spacer(minLength: 4)
+
+                Image(systemName: "play.fill")
+                    .font(.system(size: 8))
+                    .foregroundStyle(.tertiary)
+                Text(video.play.playCountText)
+                    .font(.system(size: 10.5))
+                    .monospacedDigit()
+                    .foregroundStyle(.tertiary)
+                    .lineLimit(1)
+            }
+            .padding(.top, 6)
+        }
+        .padding(6)
+        .background(
+            Color(uiColor: .secondarySystemGroupedBackground),
+            in: RoundedRectangle(cornerRadius: 13, style: .continuous)
+        )
+    }
+
+    private var avatar: some View {
+        Group {
+            if let url = video.upAvatarURL {
+                RemoteImage(url: url, aspectRatio: 1, cornerRadius: 8)
+            } else {
+                Circle().fill(Color(uiColor: .tertiarySystemFill))
+            }
+        }
+        .frame(width: 16, height: 16)
     }
 }

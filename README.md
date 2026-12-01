@@ -45,11 +45,19 @@ flowchart LR
 
 ## 功能
 
-- 首页推荐流（官方 web 接口）
-- 关键词搜索视频
-- 视频详情页（嵌入官方 `player.bilibili.com` 播放器，可跳转官方客户端）
-- 使用自己的 B 站账号登录，凭证存 Keychain
+**v1.0.0 · 首页 = 你关注的 UP 主**
+
+- 首页瀑布流只来自**你自己关注的 UP 主**，不掺平台推荐：登录后按关注分组拉取各 UP 最新投稿，双列错落展示
+- 顶部 tab 就是账号里的**关注分组**，可拖动排序；排第一的分组即「打开 App 的默认页」
+- 每条卡片显示 NEW 角标（近 24 小时发布）、时长、播放量与 UP 头像
+- **多账号并存**：每个账号凭证独立存 Keychain，切换账号不需要重新扫码；退出只清当前账号
+- 左上角头像 → 「我的」：切换账号、分组排序、版本号、退出登录
+- 关键词搜索视频（保留原能力，作为补充入口）
+- 视频详情页（嵌入官方播放器，可跳转官方客户端）
 - 深色 / 浅色自适应
+
+> 数据链路参考了同作者 Electron 项目 resource-hub 的已验证方案：WBI 签名 + 关注分组 → 逐 UP 拉取 → 池化打散，
+> 单次最多补 6 位 UP、每个 UP 缓存 12 小时、请求间隔 ≥400ms，尽量不把账号送进风控。
 
 ## 目录结构
 
@@ -62,14 +70,16 @@ FavouriteBilibili/
 ├── FavouriteBilibili.xcodeproj/       # Xcode 工程（含共享 scheme）
 └── FavouriteBilibili/
     ├── App/                           # 应用入口、Tab 骨架
-    ├── Models/                        # 接口数据模型
-    ├── Networking/                    # 接口定义、请求客户端、错误类型
-    ├── Security/                      # Keychain、凭证缓存、登录态
+    ├── Models/                        # 接口数据模型（含关注流 FeedVideo / Account）
+    ├── Networking/                    # 接口定义、请求客户端、WBI 签名、关注流服务
+    ├── Security/                      # Keychain、多账号凭证仓库、登录态
     ├── Utilities/                     # 日志脱敏、加载状态
-    ├── Views/                         # 页面
-    │   └── Components/                # 卡片、图片、播放器容器
+    ├── Views/                         # 页面（首页 / 搜索 / 我的 / 详情）
+    │   └── Components/                # 瀑布流卡片、图片、播放器容器
     ├── Assets.xcassets/
     └── Info.plist
+
+prototype/                             # 交互原型（HTML，配合功能规划文档）
 ```
 
 ## 使用方法

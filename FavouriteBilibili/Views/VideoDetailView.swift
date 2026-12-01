@@ -53,6 +53,7 @@ struct VideoDetailView: View {
                 .padding(16)
             }
         }
+        .toolbar(.visible, for: .navigationBar)
         .navigationTitle("视频")
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {

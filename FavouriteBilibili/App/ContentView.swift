@@ -1,33 +1,34 @@
 import SwiftUI
 
-struct ContentView: View {
-    @State private var selectedTab: Tab = .home
+/// 底部三个 tab：推荐 / 搜索 / 我的。
+enum AppTab: Hashable {
+    case home
+    case search
+    case profile
+}
 
-    enum Tab: Hashable {
-        case home
-        case search
-        case profile
-    }
+struct ContentView: View {
+    @State private var selectedTab: AppTab = .home
 
     var body: some View {
         TabView(selection: $selectedTab) {
-            HomeView()
+            HomeView(selectedTab: $selectedTab)
                 .tabItem {
                     Label("推荐", systemImage: "house")
                 }
-                .tag(Tab.home)
+                .tag(AppTab.home)
 
             SearchView()
                 .tabItem {
                     Label("搜索", systemImage: "magnifyingglass")
                 }
-                .tag(Tab.search)
+                .tag(AppTab.search)
 
             ProfileView()
                 .tabItem {
                     Label("我的", systemImage: "person.crop.circle")
                 }
-                .tag(Tab.profile)
+                .tag(AppTab.profile)
         }
     }
 }

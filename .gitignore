@@ -77,3 +77,6 @@ cookies.txt
 *.swp
 Thumbs.db
 desktop.ini
+
+# 本地工作区元数据与笔记（公开仓库不需要）
+.workbuddy/

@@ -61,6 +61,24 @@ jobs:
           fi
           echo "未发现疑似凭证。"
 
+      # 公开仓库的隐私提醒：commit 作者邮箱会永久公开。
+      # 只警告、不失败 —— 外部贡献者可能用别的方式匿名，不能因为邮箱不是 noreply 就拦人。
+      - name: Warn on non-anonymous commit identity
+        if: github.event_name == 'push'
+        run: |
+          set -euo pipefail
+          AUTHOR_EMAIL="$(git log -1 --format='%ae')"
+          AUTHOR_NAME="$(git log -1 --format='%an')"
+
+          case "$AUTHOR_EMAIL" in
+            *@users.noreply.github.com)
+              echo "提交身份检查通过：$AUTHOR_NAME <$AUTHOR_EMAIL>"
+              ;;
+            *)
+              echo "::warning title=提交身份可能暴露个人信息::本次提交使用 $AUTHOR_NAME <$AUTHOR_EMAIL>，该邮箱会永久公开在本仓库历史中。建议改用 <用户名>@users.noreply.github.com 后重新提交（参考 CONTRIBUTING.md）。"
+              ;;
+          esac
+
       - name: Build (Release, unsigned)
         run: |
           set -o pipefail

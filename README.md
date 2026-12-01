@@ -1,5 +1,7 @@
 # FavouriteBilibili
 
+**Your feed, your rules.**
+
 > ## ⚠️ 免责声明（请务必先读）
 >
 > **本项目是一个个人非盈利、纯学习性质的第三方哔哩哔哩视频浏览客户端。**
@@ -165,6 +167,7 @@ A：免费 Apple ID 最多同时 **3 个**自签 App（含本项目），超出�
 - 语言 / UI：Swift 5 + SwiftUI（`NavigationStack`、`async/await`）
 - 无第三方依赖，不需要 CocoaPods / SPM
 - 工程可在 GitHub Actions 的 macOS 运行器上直接编译，本地开发需要 Xcode 15+
+- **提交身份（重要）**：本仓库为公开仓库，commit 的作者姓名与邮箱会**永久公开**。请勿使用真实姓名或公司/学校邮箱，一律使用 GitHub 匿名邮箱 `<用户名>@users.noreply.github.com`。**换一台电脑开发前，先跑 `bash scripts/setup-git-identity.sh`**，细节见 [CONTRIBUTING.md](CONTRIBUTING.md#提交身份与隐私重要)。
 
 ## 贡献
 

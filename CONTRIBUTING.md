@@ -38,6 +38,66 @@
 
 CI 里有一个 `Scan for accidentally committed secrets` 步骤，命中疑似凭证会直接让构建失败。这是保护，不是障碍。
 
+## 提交身份与隐私（重要）
+
+本仓库是**公开仓库**。每一条 commit 的作者姓名和邮箱都会**永久公开**：出现在提交历史、GitHub API，以及任何人 fork 出去的副本里。一旦推送，想改就得重写历史 + 强推，非常麻烦。
+
+所以提交前请务必确认：**不要用真实姓名，也不要用公司 / 学校 / 私人邮箱。**
+
+### 唯一允许的写法
+
+使用 GitHub 提供的匿名邮箱，两种形式都可以：
+
+```
+# 推荐：会关联到你的 GitHub 账号（头像、贡献计数正常显示）
+<数字ID>+<用户名>@users.noreply.github.com
+
+# 旧格式：同样不暴露真实邮箱
+<用户名>@users.noreply.github.com
+```
+
+数字 ID 和用户名可以在 GitHub → **Settings → Emails** 里看到，那里会直接给出完整的 noreply 地址。
+
+### 换一台电脑开发，第一件事先跑这个
+
+```bash
+bash scripts/setup-git-identity.sh
+```
+
+脚本会从 `origin` 地址自动推断 GitHub 用户名，并**只给当前仓库**设置匿名身份。
+
+也可以手动设置（**一定要带 `--local`**）：
+
+```bash
+git config --local user.name  "你的GitHub用户名"
+git config --local user.email "你的GitHub用户名@users.noreply.github.com"
+```
+
+> ⚠️ 不带 `--local` 就是改全局配置，会把你公司项目、其它仓库的提交身份一起改掉。
+> 反过来说：公司电脑的全局身份通常是工作邮箱，clone 完直接 commit，工作邮箱就进了公开历史。
+
+### 提交前自查（两条命令）
+
+```bash
+git config user.email              # 当前仓库生效的身份
+git log --format='%an <%ae>' -5    # 最近 5 条提交的实际作者
+```
+
+如果输出里出现真实姓名或公司 / 学校域名，说明漏配了。
+
+### 已经用真实邮箱提交了怎么办
+
+**还没推送**（最简单）：
+
+```bash
+git config --local user.email "<用户名>@users.noreply.github.com"
+git commit --amend --reset-author --no-edit
+```
+
+**已经推送**：删文件没用，历史里还在。需要用 `git filter-repo` 重写整段历史并强推；如果仓库刚建、只有几条提交，删库重建更省事。
+
+> CI 里有一项 `Warn on non-anonymous commit identity` 会在推送时给出警告，但它**只是警告、不会阻止推送**——因为外部贡献者可能用别的方式匿名。真正的防线是你自己的 `git config`。
+
 ## 如果你不小心提交了凭证
 
 1. 立刻去 B 站 **退出所有设备登录**（会让旧 SESSDATA 失效）。

@@ -1,0 +1,141 @@
+name: Build Unsigned IPA
+
+# 说明：
+# 本工作流只做「编译 + 打包未签名 IPA」，不涉及任何签名、证书或 Apple ID。
+# 签名全部在本机（Windows + Sideloadly + 免费 Apple ID）完成。
+# 因此工作流中不存在、也不需要任何 Secrets。
+
+on:
+  push:
+    branches: [main]
+    paths-ignore:
+      - "**.md"
+      - "LICENSE"
+      - ".github/ISSUE_TEMPLATE/**"
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build-unsigned-ipa:
+    name: Build unsigned IPA
+    runs-on: macos-15
+    timeout-minutes: 30
+
+    env:
+      PROJECT: FavouriteBilibili.xcodeproj
+      SCHEME: FavouriteBilibili
+      APP_NAME: FavouriteBilibili
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      # 只打印工具链版本，不打印任何环境变量或凭证。
+      - name: Show toolchain
+        run: |
+          xcodebuild -version
+          echo "---"
+          xcodebuild -list -project "$PROJECT"
+
+      # 公开仓库的兜底检查：防止有人误把真实凭证或证书提交进仓库。
+      # 只匹配"看起来像真值"的模式（长度足够的 token / PEM 头），避免误报。
+      - name: Scan for accidentally committed secrets
+        run: |
+          set -euo pipefail
+          PATTERNS='SESSDATA=[0-9A-Za-z%]{16,}|bili_jct=[0-9a-f]{32}|-----BEGIN [A-Z ]*PRIVATE KEY-----|-----BEGIN CERTIFICATE-----'
+          if grep -rInE \
+               --exclude-dir=.git \
+               --exclude-dir=.github \
+               --exclude="*.ipa" \
+               "$PATTERNS" . ; then
+            echo "::error::检测到疑似凭证或证书内容。请立即移除并作废对应凭证后再提交。"
+            exit 1
+          fi
+          echo "未发现疑似凭证。"
+
+      - name: Build (Release, unsigned)
+        run: |
+          set -o pipefail
+          xcodebuild \
+            -project "$PROJECT" \
+            -scheme "$SCHEME" \
+            -sdk iphoneos \
+            -destination 'generic/platform=iOS' \
+            -configuration Release \
+            -derivedDataPath build \
+            CODE_SIGNING_ALLOWED=NO \
+            CODE_SIGNING_REQUIRED=NO \
+            CODE_SIGN_IDENTITY="" \
+            CODE_SIGN_ENTITLEMENTS="" \
+            PROVISIONING_PROFILE_SPECIFIER="" \
+            DEVELOPMENT_TEAM="" \
+            build \
+            | tee xcodebuild.log
+
+      # 把 .app 塞进 Payload/ 再压缩，这是未签名 IPA 的标准结构。
+      - name: Package unsigned IPA
+        run: |
+          set -euo pipefail
+          APP_PATH="$(find build/Build/Products/Release-iphoneos -maxdepth 1 -name '*.app' -print -quit 2>/dev/null || true)"
+
+          if [ -z "$APP_PATH" ]; then
+            echo "::error::未找到 .app 构建产物。"
+            exit 1
+          fi
+          echo "产物：$APP_PATH"
+
+          rm -rf Payload
+          mkdir -p Payload
+          cp -R "$APP_PATH" Payload/
+
+          # 清理可能残留的签名目录，保证产物确实是未签名的。
+          APP_BUNDLE="Payload/$(basename "$APP_PATH")"
+          rm -rf "$APP_BUNDLE/_CodeSignature"
+          rm -f "$APP_BUNDLE/embedded.mobileprovision"
+
+          zip -qry "${APP_NAME}-unsigned.ipa" Payload
+          rm -rf Payload
+
+          ls -lh "${APP_NAME}-unsigned.ipa"
+          echo "--- IPA 结构 ---"
+          # 避免 unzip 被 head 提前关闭管道（pipefail 下会误判失败）
+          unzip -l "${APP_NAME}-unsigned.ipa" > ipa-contents.txt
+          head -n 20 ipa-contents.txt
+
+      - name: Upload artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: ${{ env.APP_NAME }}-unsigned-ipa
+          path: ${{ env.APP_NAME }}-unsigned.ipa
+          retention-days: 14
+          if-no-files-found: error
+
+      - name: Upload build log on failure
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: xcodebuild-log
+          path: xcodebuild.log
+          retention-days: 7
+          if-no-files-found: ignore
+
+      - name: Summary
+        if: success()
+        run: |
+          {
+            echo "### 构建成功"
+            echo ""
+            echo "1. 在本次运行的 Artifacts 中下载 \`${APP_NAME}-unsigned-ipa\`"
+            echo "2. 解压得到 \`${APP_NAME}-unsigned.ipa\`（此文件**未签名**，无法直接安装）"
+            echo "3. 在 Windows 上用 Sideloadly 载入该 IPA，使用你自己的免费 Apple ID 本地签名后安装"
+            echo ""
+            echo "> 免费 Apple ID 签名有效期 7 天，到期需重新签名安装。"
+          } >> "$GITHUB_STEP_SUMMARY"

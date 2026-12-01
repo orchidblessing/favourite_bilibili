@@ -1,0 +1,79 @@
+# ---------------------------------------------------------------------------
+# FavouriteBilibili - .gitignore
+# 目标：排除 Xcode 构建缓存、本地产物，以及任何敏感凭证文件。
+# ---------------------------------------------------------------------------
+
+# macOS
+.DS_Store
+.AppleDouble
+.LSOverride
+._*
+
+# Xcode 用户数据 / 界面状态
+xcuserdata/
+*.xcuserstate
+*.xcuserdatad/
+*.moved-aside
+*.pbxuser
+!default.pbxuser
+*.mode1v3
+!default.mode1v3
+*.mode2v3
+!default.mode2v3
+*.perspectivev3
+!default.perspectivev3
+
+# Xcode 构建产物
+build/
+DerivedData/
+*.hmap
+*.ipa
+*.dSYM
+*.dSYM.zip
+timeline.xctimeline
+playground.xcworkspace
+*.xcresult
+*.xcarchive
+
+# Swift Package Manager
+.build/
+.swiftpm/
+Package.resolved
+
+# CocoaPods / Carthage（本项目未使用，保留以防误提交）
+Pods/
+Carthage/Build/
+
+# 未签名 IPA 打包中间目录
+Payload/
+
+# ---------------------------------------------------------------------------
+# 敏感文件（绝对不要提交）
+# 本仓库为公开仓库，签名全部在本地 Sideloadly 完成，仓库内不应存在任何证书或凭证。
+# ---------------------------------------------------------------------------
+*.p12
+*.pfx
+*.cer
+*.certSigningRequest
+*.csr
+*.mobileprovision
+*.provisionprofile
+*.key
+*.pem
+*.p8
+AuthKey_*.p8
+Secrets.xcconfig
+*.xcconfig.local
+.env
+.env.*
+credentials.json
+cookies.txt
+*SESSDATA*
+*.secrets
+
+# 编辑器 / 系统
+.vscode/
+.idea/
+*.swp
+Thumbs.db
+desktop.ini

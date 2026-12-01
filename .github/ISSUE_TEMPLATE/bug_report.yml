@@ -1,0 +1,76 @@
+name: Bug 报告
+description: 构建失败、签名安装失败、App 功能异常
+title: "[Bug] "
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        > ⚠️ **请勿粘贴任何 Cookie、SESSDATA、Token、Apple ID 或密码。**
+        >
+        > 需要描述接口问题时，只写接口路径（如 `/x/web-interface/view`），
+        > 不要把完整 URL 和参数贴上来，也不要贴请求头截图。
+
+  - type: dropdown
+    id: stage
+    attributes:
+      label: 出问题的环节
+      options:
+        - GitHub Actions 构建
+        - Sideloadly 签名 / 安装
+        - App 运行（页面 / 功能）
+        - 其他
+    validations:
+      required: true
+
+  - type: input
+    id: environment
+    attributes:
+      label: 环境信息
+      description: 机型 + iOS 版本，例如 iPhone 13 / iOS 17.4
+      placeholder: iPhone 13 / iOS 17.4
+    validations:
+      required: true
+
+  - type: textarea
+    id: steps
+    attributes:
+      label: 复现步骤
+      placeholder: |
+        1. 打开 App
+        2. 进入首页
+        3. 下拉刷新
+    validations:
+      required: true
+
+  - type: textarea
+    id: expected
+    attributes:
+      label: 期望结果
+    validations:
+      required: true
+
+  - type: textarea
+    id: actual
+    attributes:
+      label: 实际结果
+      description: 报错文本可以直接贴；截图请先打码，确认不含账号信息。
+    validations:
+      required: true
+
+  - type: textarea
+    id: logs
+    attributes:
+      label: 相关日志
+      description: GitHub Actions 的失败日志链接，或 App 内的报错信息。
+      render: shell
+    validations:
+      required: false
+
+  - type: checkboxes
+    id: confirm
+    attributes:
+      label: 确认
+      options:
+        - label: 我已确认以上内容不包含任何个人凭证（Cookie / Token / Apple ID / 密码）
+          required: true

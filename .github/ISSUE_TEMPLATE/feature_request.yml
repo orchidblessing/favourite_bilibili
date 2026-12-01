@@ -1,0 +1,49 @@
+name: 功能建议
+description: 提出新功能或改进建议
+title: "[Feature] "
+labels: ["enhancement"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        > 请先确认建议符合本项目的合规边界：
+        > 不接受付费内容解析、视频下载、去水印、数据中转、埋点统计类需求。
+
+  - type: textarea
+    id: problem
+    attributes:
+      label: 你想解决什么问题
+      description: 描述使用场景，而不是直接给方案。
+    validations:
+      required: true
+
+  - type: textarea
+    id: proposal
+    attributes:
+      label: 你希望怎么做
+    validations:
+      required: false
+
+  - type: dropdown
+    id: scope
+    attributes:
+      label: 涉及范围
+      options:
+        - 首页推荐
+        - 搜索
+        - 视频详情 / 播放
+        - 登录与账号
+        - 构建 / 打包 / 安装流程
+        - 其他
+    validations:
+      required: true
+
+  - type: checkboxes
+    id: compliance
+    attributes:
+      label: 合规确认
+      options:
+        - label: 该建议不涉及付费课程 / 大会员专属内容的解析或绕过
+          required: true
+        - label: 该建议不需要把用户数据或凭证上传到第三方服务器
+          required: true

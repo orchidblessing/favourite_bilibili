@@ -1,0 +1,181 @@
+# FavouriteBilibili
+
+> ## ⚠️ 免责声明（请务必先读）
+>
+> **本项目是一个个人非盈利、纯学习性质的第三方哔哩哔哩视频浏览客户端。**
+>
+> - **仅供学习研究**：本项目仅用于学习 iOS / SwiftUI 开发与网络请求技术，不提供任何商业服务，**完全非盈利**，无任何广告、无任何内购、无任何付费点。
+> - **版权归属**：应用内展示的全部视频、封面、弹幕、用户资料等内容，**版权均归哔哩哔哩（bilibili）及相应原作者所有**。本项目不存储、不转码、不分发任何视频内容，仅在本地展示官方接口返回的信息，并嵌入官方播放器。
+> - **不用于商业用途**：禁止将本项目用于任何商业目的，包括但不限于二次打包分发、上架应用商店、售卖、引流变现。
+> - **不提供下载功能**：本项目不实现、也不尝试破解任何付费课程、大会员专属视频的加密解析接口。请尊重内容创作者的劳动成果。
+> - **侵权处理**：若权利人认为本项目存在侵权，请通过仓库 Issue 联系，我方将在核实后**立即删除相关内容**。
+> - 使用本项目产生的任何后果由使用者自行承担。
+
+---
+
+## 这是什么
+
+一个用 SwiftUI 写的轻量 B 站视频浏览客户端，只做三件事：看推荐、搜视频、登录后看自己的账号状态。
+
+它不是要替代官方客户端，而是一个**学习向的工程模板**：演示如何在完全不购买 Mac、不支付 Apple 开发者年费的前提下，把一个自己写的 iOS App 装到自己的 iPhone 上。
+
+## 零成本方案
+
+| 环节 | 常规做法 | 本方案 |
+| --- | --- | --- |
+| 编译 | 本地 Mac + Xcode | GitHub Actions 提供的**免费 macOS 运行器** |
+| 签名 | Apple 开发者账号（$99/年） | **你自己的免费 Apple ID**，在 Windows 本地用 Sideloadly 签名 |
+| 安装 | App Store / TestFlight | 数据线侧载（sideload）到自己设备 |
+| 代价 | 年费 + 硬件成本 | 签名 **7 天**需续签；免费 ID 最多同时 **3 个**自签 App |
+
+```mermaid
+flowchart LR
+    A[push 到公开仓库] --> B[GitHub Actions<br/>macos-15 运行器]
+    B --> C[xcodebuild<br/>Release 未签名构建]
+    C --> D[.app → Payload/ → .ipa]
+    D --> E[Artifacts 下载]
+    E --> F[Windows + Sideloadly]
+    F --> G[免费 Apple ID<br/>本地签名]
+    G --> H[安装到自己的 iPhone]
+```
+
+**关键点：仓库里没有任何证书、私钥或 Apple ID。** 签名只发生在你自己的电脑上。
+
+## 功能
+
+- 首页推荐流（官方 web 接口）
+- 关键词搜索视频
+- 视频详情页（嵌入官方 `player.bilibili.com` 播放器，可跳转官方客户端）
+- 使用自己的 B 站账号登录，凭证存 Keychain
+- 深色 / 浅色自适应
+
+## 目录结构
+
+```
+FavouriteBilibili/
+├── .github/
+│   ├── workflows/build-unsigned.yml   # 编译 + 打包未签名 IPA
+│   ├── ISSUE_TEMPLATE/                # Issue 模板
+│   └── PULL_REQUEST_TEMPLATE.md       # PR 模板（含凭证检查提醒）
+├── FavouriteBilibili.xcodeproj/       # Xcode 工程（含共享 scheme）
+└── FavouriteBilibili/
+    ├── App/                           # 应用入口、Tab 骨架
+    ├── Models/                        # 接口数据模型
+    ├── Networking/                    # 接口定义、请求客户端、错误类型
+    ├── Security/                      # Keychain、凭证缓存、登录态
+    ├── Utilities/                     # 日志脱敏、加载状态
+    ├── Views/                         # 页面
+    │   └── Components/                # 卡片、图片、播放器容器
+    ├── Assets.xcassets/
+    └── Info.plist
+```
+
+## 使用方法
+
+### 1. 把代码放到自己的公开仓库
+
+```bash
+git clone <this-repo> favourite-bilibili
+cd favourite-bilibili
+git remote set-url origin https://github.com/<你的用户名>/<仓库名>.git
+git push -u origin main
+```
+
+> 仓库必须是 **Public**：GitHub Actions 的免费 macOS 运行器只对公开仓库无限免费。
+
+### 2. 等 CI 产出 IPA
+
+推送后打开仓库的 **Actions** 页 → `Build Unsigned IPA` → 等绿色勾。
+
+构建成功后，在该次运行的 **Artifacts** 区域下载 `FavouriteBilibili-unsigned-ipa`，解压得到 `FavouriteBilibili-unsigned.ipa`。
+
+> Artifacts 默认保留 14 天，过期重新跑一次工作流即可（Actions 页面 → Run workflow）。
+
+### 3. 在 Windows 上用 Sideloadly 签名安装
+
+1. 装好 **iTunes**（或 iCloud），确保 Windows 能识别 iPhone（提供 USB 驱动）。
+2. 下载 [Sideloadly](https://sideloadly.io/)。
+3. iPhone 用数据线连电脑，手机上点「信任此电脑」。
+4. 打开 Sideloadly，把 `FavouriteBilibili-unsigned.ipa` 拖进去。
+5. 填入**你自己的 Apple ID**（只在本机发给 Apple 验证，不经过本仓库）。
+6. 点 **Start**，等待完成。
+7. 首次安装后手机上需要信任证书：
+   **设置 → 通用 → VPN 与设备管理 → 开发者 App → 信任**。
+8. iOS 16 及以上还需要开启开发者模式：
+   **设置 → 隐私与安全性 → 开发者模式 → 打开 → 重启手机**。
+
+### 4. 7 天后续签
+
+免费 Apple ID 的签名有效期是 7 天，过期后 App 打不开（图标还在）。重新执行第 3 步覆盖安装即可，**数据不会丢**。
+
+> 想省事可以用 Sideloadly 的自动续签（保持电脑和手机在同一 Wi-Fi），但需要电脑常开。
+
+## 安全设计
+
+这是本项目最在意的部分，因为仓库是公开的。
+
+| 风险 | 处理方式 |
+| --- | --- |
+| 凭证泄露到仓库 | 仓库内**不存在**任何 Apple ID、密码、Cookie、SESSDATA、Token、证书、私钥。CI 里有一步会扫描疑似凭证并在发现时**直接让构建失败**。 |
+| 凭证落盘明文 | 登录凭证（SESSDATA / bili_jct / DedeUserID）只写入 iOS **Keychain**，`kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly`（仅本机、不同步 iCloud）。 |
+| 凭证被日志带出 | 统一日志出口 `SafeLog` 只输出错误类型与错误码；**不打印** URL 查询串、请求头、Cookie、响应体。 |
+| 凭证被第三方收集 | 所有请求**直连** `api.bilibili.com` / `player.bilibili.com`，没有中间服务器，没有自建后端，没有埋点上报。 |
+| 请求被系统缓存 | `URLSessionConfiguration.httpCookieStorage = nil`、`httpShouldSetCookies = false`，不让系统 Cookie 仓库参与。 |
+| 登录页 cookie 残留 | 登录 WebView 使用 `nonPersistent` 数据存储，拿到凭证后立刻写入 Keychain 并随视图销毁。 |
+
+## 合规边界
+
+本项目**只做**以下事情：
+
+- 使用 B 站网页端公开接口（推荐流、视频详情、搜索、账号信息、官方 iframe 播放器）。
+- 登录仅用于访问「用户本就有权访问」的内容（如自己的账号信息、关注动态）。
+
+本项目**明确不做**以下事情：
+
+- ❌ 不实现任何付费课程、大会员专属视频、充电专属内容的加密解析或绕过。
+- ❌ 不请求 App 私有签名接口，不伪造设备指纹，不绕过风控。
+- ❌ 不提供视频 / 音频下载、不提供去水印、不提供弹幕池批量抓取。
+- ❌ 不上传任何用户数据到第三方服务器。
+
+如果你 fork 后加入上述功能，请自行承担法律与账号风险，并且**不要**以本项目名义分发。
+
+## 常见问题
+
+**Q：构建失败提示 `No such module` / scheme 找不到？**
+A：确认推送的是完整仓库（含 `FavouriteBilibili.xcodeproj/xcshareddata/xcschemes/FavouriteBilibili.xcscheme`）。Actions 日志里 `xcodebuild -list` 一步能看到 scheme 列表。
+
+**Q：装到手机上提示「无法安装此 App」？**
+A：通常是没签名（直接用 CI 的 IPA 装）或证书没信任。CI 产物**必须**经过 Sideloadly 签名才能装。
+
+**Q：接口返回 `-352` 或 `-412`？**
+A：B 站对非浏览器请求有风控。本项目已带 `User-Agent` / `Referer` 头，但仍可能因网络环境被拦。这不是代码 bug，重试或换个网络通常能过。
+
+**Q：首页推荐空白？**
+A：推荐接口对未登录用户返回的内容不稳定，登录后再看会更完整。
+
+**Q：能不能改成自己的 Bundle Identifier？**
+A：可以。改 `project.pbxproj` 里的 `PRODUCT_BUNDLE_IDENTIFIER`，或在 Sideloadly 里直接改 Bundle ID。免费账号下多个 App 的 Bundle ID 不能重复。
+
+**Q：最多能装几个？**
+A：免费 Apple ID 最多同时 **3 个**自签 App（含本项目），超出需要删掉一个。
+
+## 开发说明
+
+- 最低系统版本：iOS 16.0
+- 语言 / UI：Swift 5 + SwiftUI（`NavigationStack`、`async/await`）
+- 无第三方依赖，不需要 CocoaPods / SPM
+- 工程可在 GitHub Actions 的 macOS 运行器上直接编译，本地开发需要 Xcode 15+
+
+## 贡献
+
+欢迎提 Issue 反馈问题。由于这是个人非盈利学习项目，**PR 不保证合并**，请先看 [CONTRIBUTING.md](CONTRIBUTING.md)。
+
+提交任何代码前请确认：**代码里不包含你个人的 Cookie、Token、SESSDATA、证书或私钥。**
+
+## 许可证
+
+[GNU General Public License v3.0](LICENSE)。选择 GPLv3 是为了防止本项目被他人转为闭源商业产品。
+
+---
+
+再次强调：本项目与哔哩哔哩官方**没有任何关联**，未获官方授权或认可。所有内容版权归哔哩哔哩及原作者所有。

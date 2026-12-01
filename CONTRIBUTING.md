@@ -111,6 +111,18 @@ git commit --amend --reset-author --no-edit
 - 新增接口时在 `BilibiliEndpoint` 里加 case，不要在 View 里手写请求。
 - 日志一律走 `SafeLog`，禁止裸 `print` 输出请求或响应内容。
 - 新增面向用户的文案请用中文，代码注释中英皆可。
+- **新增 `.swift` 文件必须登记到 `project.pbxproj`**：`PBXBuildFile`、`PBXFileReference`、
+  所属 group 的 children、`PBXSourcesBuildPhase` 的 files 四处都要补，否则 CI 会报找不到符号。
+
+## 编译验证
+
+维护者本机是 Windows，没有 Xcode，**不在本地编译**。编译只发生在 GitHub Actions（`macos-15`）：
+
+- 推送 `main` 或向 `main` 开 PR：自动构建未签名 IPA
+- 开发分支（如 `dev`）：Actions → `Build Unsigned IPA` → **Run workflow** → 选该分支，手动跑一次
+- 失败时下载 `xcodebuild-log` artifact 定位问题
+
+所以提 PR 前请确认 Actions 是绿的，而不是在自己机器上 `xcodebuild` 过。
 
 ## 安全问题
 

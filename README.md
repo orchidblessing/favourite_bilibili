@@ -43,6 +43,34 @@ flowchart LR
 
 **关键点：仓库里没有任何证书、私钥或 Apple ID。** 签名只发生在你自己的电脑上。
 
+## 编译都在 GitHub Actions 上
+
+**开发机是 Windows，没有 Xcode、也没有 macOS。本地只写代码，不编译、不打包。**
+所有编译和 IPA 产物都来自 GitHub Actions 的 `macos-15` 运行器（公开仓库免费额度无限）。
+
+三种触发方式：
+
+| 场景 | 怎么触发 | 结果 |
+| --- | --- | --- |
+| 日常开发分支（如 `dev`）验证能否编译 | Actions → `Build Unsigned IPA` → **Run workflow** → 分支选 `dev` → Run | 跑一次完整构建，产物同样可下载，但不污染 main |
+| 正式出包 | 合并 / 推送到 `main` | 自动构建（改 `**.md`、`LICENSE`、Issue 模板不会触发） |
+| 合并前检查 | 向 `main` 开 Pull Request | 自动构建一次，作为编译门槛 |
+
+产物路径固定：
+
+1. 打开该次运行的 **Artifacts**
+2. 下载 `FavouriteBilibili-unsigned-ipa`（保留 14 天）
+3. 解压得到 `FavouriteBilibili-unsigned.ipa` —— **这是未签名包，不能直接安装**，必须用 Sideloadly + 你自己的免费 Apple ID 在本机签名（步骤见下文「使用方法」第 3 步）
+
+构建失败时 Artifacts 里会多一个 `xcodebuild-log`，把它贴出来就能定位。最常见的两类原因：
+
+- `No such module` / `cannot find type ... in scope`：新加的 `.swift` 没登记进工程
+- scheme 找不到：`xcshareddata/xcschemes` 没一起提交
+
+> 工程文件是本机手工维护的 `project.pbxproj`。**新增 `.swift` 文件必须同时改四处**：
+> `PBXBuildFile`、`PBXFileReference`、所属 `PBXGroup` 的 children、`PBXSourcesBuildPhase` 的 files。
+> 漏了任何一处，本机看不出来，CI 才会报错。
+
 ## 功能
 
 **v1.0.0 · 首页 = 你关注的 UP 主**
@@ -176,7 +204,8 @@ A：免费 Apple ID 最多同时 **3 个**自签 App（含本项目），超出�
 - 最低系统版本：iOS 16.0
 - 语言 / UI：Swift 5 + SwiftUI（`NavigationStack`、`async/await`）
 - 无第三方依赖，不需要 CocoaPods / SPM
-- 工程可在 GitHub Actions 的 macOS 运行器上直接编译，本地开发需要 Xcode 15+
+- **本机不编译**：开发机是 Windows，没有 Xcode / macOS。代码只在这里写，编译、打包、产物全部由 GitHub Actions 完成（见上文「编译都在 GitHub Actions 上」）。本机唯一参与的环节是最后一公里的签名安装：Sideloadly + 免费 Apple ID
+- 如果你本机有 macOS + Xcode 15+，也可以直接 `xcodebuild` 本地编译，但**不是必需路径**，日常以 CI 为准
 - **提交身份（重要）**：本仓库为公开仓库，commit 的作者姓名与邮箱会**永久公开**。请勿使用真实姓名或公司/学校邮箱，一律使用 GitHub 匿名邮箱 `<用户名>@users.noreply.github.com`。**换一台电脑开发前，先跑 `bash scripts/setup-git-identity.sh`**，细节见 [CONTRIBUTING.md](CONTRIBUTING.md#提交身份与隐私重要)。
 
 ## 贡献

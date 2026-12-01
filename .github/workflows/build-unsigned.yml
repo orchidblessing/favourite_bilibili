@@ -4,6 +4,12 @@ name: Build Unsigned IPA
 # 本工作流只做「编译 + 打包未签名 IPA」，不涉及任何签名、证书或 Apple ID。
 # 签名全部在本机（Windows + Sideloadly + 免费 Apple ID）完成。
 # 因此工作流中不存在、也不需要任何 Secrets。
+#
+# 为什么编译必须在这里做：维护者本机是 Windows，没有 Xcode / macOS，本地只写代码。
+# 触发方式：
+#   1) push / PR 到 main —— 自动构建（改 md、LICENSE、Issue 模板不会触发）
+#   2) Actions 页手动 Run workflow，分支可选 dev 等任意分支 —— 日常验证编译用，
+#      产物同样能下载，但不会进入 main。
 
 on:
   push:

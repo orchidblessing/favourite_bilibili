@@ -3,6 +3,7 @@
 
 *.swift      text eol=lf
 *.sh         text eol=lf
+*.awk        text eol=lf
 *.pbxproj    text eol=lf
 *.xcscheme   text eol=lf
 *.plist      text eol=lf

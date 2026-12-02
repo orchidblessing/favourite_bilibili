@@ -113,6 +113,7 @@ git commit --amend --reset-author --no-edit
 - 新增面向用户的文案请用中文，代码注释中英皆可。
 - **新增 `.swift` 文件必须登记到 `project.pbxproj`**：`PBXBuildFile`、`PBXFileReference`、
   所属 group 的 children、`PBXSourcesBuildPhase` 的 files 四处都要补，否则 CI 会报找不到符号。
+- **改完推送前跑一次 `bash scripts/preflight.sh`**：本机没有编译器，用它挡掉括号不配平、静态成员裸用、形参遮蔽这类整类笔误，别让一次构建为笔误失败（见下文「推送前必跑」）。
 
 ## 编译验证
 
@@ -123,6 +124,44 @@ git commit --amend --reset-author --no-edit
 - 失败时下载 `xcodebuild-log` artifact 定位问题
 
 所以提 PR 前请确认 Actions 是绿的，而不是在自己机器上 `xcodebuild` 过。
+
+### 推送前必跑：静态自查（别白扔一次构建）
+
+编译机会很贵：一轮 Actions 要排队，`xcodebuild` 还要再跑几分钟。而「实例里裸用 static 成员」这类错误纯粹是笔误，编译器看一眼就能指出来，让整轮构建为它失败完全不值得。
+
+所以**推送前先跑一遍**：
+
+```bash
+bash scripts/preflight.sh              # 全部 swift
+bash scripts/preflight.sh Foo.swift    # 只查指定文件
+```
+
+它只报告、不改文件，检查四项：
+
+| 检查项 | 挡住的错误 |
+|---|---|
+| pbxproj 登记 | 新增文件漏登记某一处，CI 报 `cannot find 'X' in scope` |
+| 括号配平 | 花括号 / 圆括号 / 方括号不配对（正确跳过普通字符串、raw string `#"…"#`、多行字符串与注释） |
+| 静态成员裸用 | `static member 'allId' cannot be used on instance of type 'FollowGroup'` |
+| 形参遮蔽 | `cannot call value of non-function type 'Date'` |
+
+这两类笔误在写的时候就要避开，不要等脚本报：
+
+```swift
+// 1. 实例成员里访问 static 成员，一律加 Self.
+var isAll: Bool { id == Self.allId }   // 对
+var isAll: Bool { id == allId }        // 错：实例上找不到 allId
+
+// 2. 形参别和同类型的 static func 撞名后裸调；要么加 Self.，要么改形参名
+static func weekDiff(fromISO iso: String, to date: Date) -> Int {
+    guard let from = Self.date(fromISO: iso) else { return 0 }  // 对
+    guard let from = date(fromISO: iso) else { return 0 }       // 错：date 形参把方法遮住了
+}
+```
+
+> 反过来，**`static func` 体内裸用同类型静态成员是合法的**（此时 `self` 就是类型本身），不需要写 `Self.`；只有实例上下文才必须加。
+
+脚本是启发式的：只认「名字看得见」的笔误，管不了类型推断层面的错误（泛型、跨文件 extension、可选绑定、协议一致性），**不能替代编译**。确实需要放过某一行时，在该行加注释 `// preflight-ignore`。
 
 ## 安全问题
 

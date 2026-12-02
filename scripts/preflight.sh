@@ -1,0 +1,70 @@
+#!/usr/bin/env bash
+#
+# 推送前自查（Swift 静态检查，不需要 Xcode）。
+#
+# 为什么需要这个脚本：
+#   维护者本机没有 Xcode，编译只发生在 GitHub Actions。一次构建要排队 + 跑几分钟，
+#   而「实例里裸用 static 成员」「形参遮蔽同名 static func」这类纯笔误，编译器一眼就能看出来，
+#   却要白扔一整轮构建。这个脚本用 awk 做一遍作用域检查，把这类错误挡在推送前。
+#
+# 用法：
+#   bash scripts/preflight.sh                        # 检查 FavouriteBilibili/ 下全部 swift
+#   bash scripts/preflight.sh A.swift B.swift         # 只检查指定文件
+#
+# 检查项：
+#   1. 每个 .swift 是否在 project.pbxproj 里登记（正常应出现 4 次：BuildFile / FileReference / group / Sources）
+#   2. 花括号 / 圆括号 / 方括号是否配平（正确跳过普通字符串、raw string #"…"#、多行字符串、注释）
+#   3. 实例上下文裸用 static 成员（Swift 会报 static member cannot be used on instance）
+#   4. 形参遮蔽同名 static func 却按裸名调用（Swift 会报 cannot call value of non-function type）
+#
+# 3/4 是启发式：靠「类型名 → 成员」的静态表 + 作用域栈判断，跨文件 extension 或复杂泛型可能漏报，
+# 但不会把「已经写了 Self.」的代码误报。确实需要放过某一行时，在行尾加注释 `// preflight-ignore`。
+
+set -uo pipefail
+
+ROOT=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
+PBX="$ROOT/FavouriteBilibili.xcodeproj/project.pbxproj"
+
+FILES=()
+if [ $# -gt 0 ]; then
+  FILES=("$@")
+else
+  while IFS= read -r f; do FILES+=("$f"); done < <(find "$ROOT/FavouriteBilibili" -name '*.swift' | sort)
+fi
+
+if [ ${#FILES[@]} -eq 0 ]; then
+  echo "没有找到 swift 文件。" >&2
+  exit 1
+fi
+
+status=0
+
+# ---------------------------------------------------------------- 1. pbxproj 登记
+if [ -f "$PBX" ]; then
+  for f in "${FILES[@]}"; do
+    base=$(basename "$f")
+    n=$(grep -c -F "$base" "$PBX" || true)
+    if [ "$n" -eq 0 ]; then
+      printf '%s: 未登记到 project.pbxproj —— PBXBuildFile / PBXFileReference / group children / PBXSourcesBuildPhase 四处都要补，否则 CI 报找不到符号\n' "$base"
+      status=1
+    elif [ "$n" -lt 4 ]; then
+      printf '%s: project.pbxproj 里只出现 %s 次（正常 4 次），可能漏了某一处\n' "$base" "$n"
+      status=1
+    fi
+  done
+fi
+
+# ---------------------------------------------------------------- 2~4. 作用域与配平
+# 整个检查是单个 awk 程序：先扫一遍收集「类型 → 静态/实例成员」，再逐行做作用域分析。
+# 不用临时文件，也不用 -v 传路径（Windows 路径里的反斜杠会被 awk 当转义）。
+awk -f "$ROOT/scripts/preflight.awk" "${FILES[@]}"
+rc=$?
+if [ $rc -ne 0 ]; then status=1; fi
+
+echo
+if [ $status -eq 0 ]; then
+  echo "可以推送（启发式检查仍不能替代编译；重命名类型、跨文件 extension 时建议人眼再扫一遍）。"
+else
+  echo "preflight 未通过，修完再推，别白扔一次 Actions 构建。" >&2
+fi
+exit $status

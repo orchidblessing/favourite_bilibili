@@ -27,6 +27,14 @@ final class CredentialStore {
         static let activeMid = "accounts.activeMid"
     }
 
+    /// v1.0 的单账号存储：固定 key，只存一份凭证。
+    /// v1.1 改成按 mid 分 key 后，这些旧条目必须迁移，否则升级上来会显示未登录。
+    private enum LegacyKey {
+        static let session = "credential.session"
+        static let csrf = "credential.csrf"
+        static let userId = "credential.uid"
+    }
+
     private init() {
         load()
     }
@@ -235,7 +243,13 @@ final class CredentialStore {
             storedActiveMid = mid
         }
 
-        // 账户列表还在但 Keychain 被清（重装 App 等）：剔掉失效项。
+        // ① 从 v1.0 升级：把固定 key 上的凭证搬到 credential.<mid>.xxx
+        migrateLegacySingleAccountIfNeeded()
+
+        // ② 元数据丢了但 Keychain 还在：用条目名反推账号，避免「重装 / 数据被清」就掉登录
+        recoverAccountsFromKeychainIfNeeded()
+
+        // ③ 账户列表还在但 Keychain 被清（重装 App 等）：剔掉失效项。
         storedAccounts = storedAccounts.filter { account in
             guard let session = KeychainStore.value(for: key(account.mid, "session")) else { return false }
             return !session.isEmpty
@@ -243,5 +257,65 @@ final class CredentialStore {
         if let active = storedActiveMid, !storedAccounts.contains(where: { $0.mid == active }) {
             storedActiveMid = storedAccounts.first?.mid
         }
+    }
+
+    /// v1.0 → v1.1 的一次性迁移。
+    ///
+    /// 旧版只存一个账号，且 key 是固定的 `credential.session`；新版按 mid 分 key。
+    /// 迁移成功后删掉旧 key —— 否则用户在新版「退出登录」后，下次启动又会被旧凭证登回来。
+    private func migrateLegacySingleAccountIfNeeded() {
+        guard let session = KeychainStore.value(for: LegacyKey.session), !session.isEmpty else { return }
+
+        // 新版已经有账号了（用户在 v1.1 上重新登录过）：旧凭证是多余的一份，直接清掉。
+        guard storedAccounts.isEmpty else {
+            removeLegacyCredential()
+            return
+        }
+
+        // 旧版登录时没拿到 DedeUserID，无法归到具体账号；保留旧条目，不做破坏性处理。
+        guard let uidText = KeychainStore.value(for: LegacyKey.userId),
+              let mid = Int64(uidText), mid > 0 else {
+            return
+        }
+
+        try? KeychainStore.set(session, for: key(mid, "session"))
+        if let csrf = KeychainStore.value(for: LegacyKey.csrf), !csrf.isEmpty {
+            try? KeychainStore.set(csrf, for: key(mid, "csrf"))
+        }
+
+        // 昵称 / 头像 / 等级留空，启动后 refreshProfile 会用 nav 接口补齐。
+        storedAccounts = [
+            Account(mid: mid, name: "B 站账号", avatar: nil, level: nil, addedAt: Date())
+        ]
+        storedActiveMid = mid
+        removeLegacyCredential()
+        persist()
+    }
+
+    private func removeLegacyCredential() {
+        KeychainStore.remove(LegacyKey.session)
+        KeychainStore.remove(LegacyKey.csrf)
+        KeychainStore.remove(LegacyKey.userId)
+    }
+
+    /// 账号元数据（UserDefaults）没了，但 Keychain 里还留着 `credential.<mid>.session` 时，
+    /// 据此把账号列表重建出来。Keychain 条目不会随 App 删除而清空，所以「卸载重装」也能恢复。
+    private func recoverAccountsFromKeychainIfNeeded() {
+        guard storedAccounts.isEmpty else { return }
+
+        var mids: [Int64] = []
+        for name in KeychainStore.accountNames() {
+            let parts = name.split(separator: ".")
+            guard parts.count == 3, parts[2] == "session",
+                  let mid = Int64(parts[1]), mid > 0 else { continue }
+            if !mids.contains(mid) { mids.append(mid) }
+        }
+        guard !mids.isEmpty else { return }
+
+        storedAccounts = mids.sorted().map {
+            Account(mid: $0, name: "B 站账号", avatar: nil, level: nil, addedAt: Date())
+        }
+        storedActiveMid = storedAccounts.first?.mid
+        persist()
     }
 }

@@ -73,4 +73,24 @@ enum KeychainStore {
         ]
         SecItemDelete(query as CFDictionary)
     }
+
+    /// 只取「条目名」，不读任何凭证内容。
+    ///
+    /// 用途：UserDefaults 里的账号元数据丢了（覆盖安装异常、被系统清理、卸载重装），
+    /// 但 Keychain 里的凭证还在时，用条目名反推出本地有哪些账号，避免无谓地重新登录。
+    static func accountNames() -> [String] {
+        let query: [String: Any] = [
+            kSecClass as String: kSecClassGenericPassword,
+            kSecAttrService as String: service,
+            kSecReturnAttributes as String: true,
+            kSecMatchLimit as String: kSecMatchLimitAll
+        ]
+
+        var result: CFTypeRef?
+        guard SecItemCopyMatching(query as CFDictionary, &result) == errSecSuccess,
+              let items = result as? [[String: Any]] else {
+            return []
+        }
+        return items.compactMap { $0[kSecAttrAccount as String] as? String }
+    }
 }

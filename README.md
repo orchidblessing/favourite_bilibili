@@ -182,6 +182,7 @@ git push -u origin main
 | 登录页 cookie 残留 | 登录 WebView 使用 `nonPersistent` 数据存储，拿到凭证后立刻写入 Keychain 并随视图销毁。 |
 | 登录过程跳出 App | 登录页拦截 `bilibili://` 等自定义 scheme，并让 WebKit 跳过「尝试拉起关联 App」，登录全程留在登录面板内。 |
 | 登录交付依赖时序 | 用 `WKHTTPCookieStoreObserver` 监听 cookie 变化，`SESSDATA` 一出现立即交付，不依赖页面加载完成回调。 |
+| 升级后登录态丢失 | 凭证只存 Keychain（不随 App 包体替换而清空）。v1.0.0 的固定 key（`credential.session`）在 v1.1.0 启动时**一次性迁移**到按 mid 分组的 key；若账号元数据丢失但 Keychain 还在，会按 Keychain 条目名重建账号列表。 |
 
 ## 合规边界
 

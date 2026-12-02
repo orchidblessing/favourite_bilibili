@@ -1,0 +1,48 @@
+#!/usr/bin/env bash
+#
+# pre-commit：提交前对**本次暂存**的 swift 文件跑一遍静态自查。
+#
+# 安装（每个 clone 执行一次）：
+#   bash scripts/setup-hooks.sh
+#
+# 绕过（确实需要时）：
+#   git commit --no-verify
+#   PREFLIGHT_SKIP=1 git commit ...
+#
+# 只查暂存文件，不查全量，所以平时几乎无感；同时用「索引里的 project.pbxproj」判断登记，
+# 这样「加了 swift 但忘了把 pbxproj 一起 add」的情况也能当场拦住。
+
+set -uo pipefail
+
+if [ "${PREFLIGHT_SKIP:-0}" = "1" ]; then
+  echo "preflight: 已按 PREFLIGHT_SKIP=1 跳过提交前检查" >&2
+  exit 0
+fi
+
+ROOT=$(git rev-parse --show-toplevel 2>/dev/null) || exit 0
+[ -n "$ROOT" ] || exit 0
+
+FILES=()
+while IFS= read -r f; do
+  [ -n "$f" ] && [ -f "$ROOT/$f" ] && FILES+=("$ROOT/$f")
+done < <(git -C "$ROOT" diff --cached --name-only --diff-filter=ACMR -- '*.swift')
+
+if [ ${#FILES[@]} -eq 0 ]; then
+  exit 0
+fi
+
+echo "preflight: 检查 ${#FILES[@]} 个暂存文件…" >&2
+PREFLIGHT_PBX_FROM_INDEX=1 bash "$ROOT/scripts/preflight.sh" "${FILES[@]}"
+rc=$?
+
+if [ $rc -ne 0 ]; then
+  cat >&2 <<'EOF'
+
+---- pre-commit 已阻止本次提交 ----
+修完上面列出的问题再提交。确实要跳过这次检查：
+  git commit --no-verify
+  PREFLIGHT_SKIP=1 git commit ...
+EOF
+fi
+
+exit $rc

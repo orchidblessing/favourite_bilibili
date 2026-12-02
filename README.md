@@ -225,7 +225,7 @@ A：免费 Apple ID 最多同时 **3 个**自签 App（含本项目），超出�
 - 语言 / UI：Swift 5 + SwiftUI（`NavigationStack`、`async/await`）
 - 无第三方依赖，不需要 CocoaPods / SPM
 - **本机不编译**：开发机是 Windows，没有 Xcode / macOS。代码只在这里写，编译、打包、产物全部由 GitHub Actions 完成（见上文「编译都在 GitHub Actions 上」）。本机唯一参与的环节是最后一公里的签名安装：Sideloadly + 免费 Apple ID
-- **推送前跑一次 `bash scripts/preflight.sh`**：本机没有编译器，用它挡掉括号不配平、静态成员裸用（`id == allId` 少了 `Self.`）、形参遮蔽同名静态方法这几类笔误，别让一次构建只为笔误失败。规则见 [CONTRIBUTING.md](CONTRIBUTING.md#推送前必跑静态自查别白扔一次构建)
+- **推送前跑一次 `bash scripts/preflight.sh`**：本机没有编译器，用它挡掉括号不配平、静态成员裸用（`id == allId` 少了 `Self.`）、形参遮蔽同名静态方法这几类笔误，别让一次构建只为笔误失败。也可以用 `bash scripts/setup-hooks.sh` 挂到 pre-commit 自动跑。规则见 [CONTRIBUTING.md](CONTRIBUTING.md#推送前必跑静态自查别白扔一次构建)
 - 如果你本机有 macOS + Xcode 15+，也可以直接 `xcodebuild` 本地编译，但**不是必需路径**，日常以 CI 为准
 - **提交身份（重要）**：本仓库为公开仓库，commit 的作者姓名与邮箱会**永久公开**。请勿使用真实姓名或公司/学校邮箱，一律使用 GitHub 匿名邮箱 `<用户名>@users.noreply.github.com`。**换一台电脑开发前，先跑 `bash scripts/setup-git-identity.sh`**，细节见 [CONTRIBUTING.md](CONTRIBUTING.md#提交身份与隐私重要)。
 

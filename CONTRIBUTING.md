@@ -163,6 +163,19 @@ static func weekDiff(fromISO iso: String, to date: Date) -> Int {
 
 脚本是启发式的：只认「名字看得见」的笔误，管不了类型推断层面的错误（泛型、跨文件 extension、可选绑定、协议一致性），**不能替代编译**。确实需要放过某一行时，在该行加注释 `// preflight-ignore`。
 
+#### 一次装好：pre-commit 钩子（推荐）
+
+不想每次手动跑就挂到钩子上，一条命令，之后每次 `git commit` 自动检查：
+
+```bash
+bash scripts/setup-hooks.sh
+```
+
+- 只检查**本次暂存**的 `.swift`，平时几乎无感
+- 登记检查读的是**暂存区里的** `project.pbxproj`，所以「加了新文件、忘了把 pbxproj 一起 `git add`」也会当场被拦
+- 跳过某次：`git commit --no-verify`，或 `PREFLIGHT_SKIP=1 git commit ...`
+- `core.hooksPath` 会接管整个 hooks 目录：如果你自己在 `.git/hooks` 里还有别的钩子，先挪到 `scripts/git-hooks/` 下。取消：`git config --local --unset core.hooksPath`
+
 ## 安全问题
 
 如果你发现了凭证泄露、越权请求之类的安全问题，**不要**在公开 Issue 里贴出凭证内容或复现用的真实 Cookie。

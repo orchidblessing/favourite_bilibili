@@ -40,10 +40,26 @@ fi
 status=0
 
 # ---------------------------------------------------------------- 1. pbxproj 登记
-if [ -f "$PBX" ]; then
+# PREFLIGHT_PBX_FROM_INDEX=1 时用「暂存区里的 pbxproj」判断，供 pre-commit 使用：
+# 这样「加了 swift 却忘了把 pbxproj 一起 add」也能拦住，而不是看完工作区就说没事。
+PBX_FROM_INDEX=0
+if [ "${PREFLIGHT_PBX_FROM_INDEX:-0}" = "1" ] && git -C "$ROOT" rev-parse --git-dir >/dev/null 2>&1; then
+  PBX_FROM_INDEX=1
+  PBX_TEXT=$(git -C "$ROOT" show ":FavouriteBilibili.xcodeproj/project.pbxproj" 2>/dev/null || true)
+fi
+
+count_refs() {
+  if [ "$PBX_FROM_INDEX" = "1" ]; then
+    printf '%s\n' "$PBX_TEXT" | grep -c -F "$1" || true
+  else
+    grep -c -F "$1" "$PBX" || true
+  fi
+}
+
+if [ "$PBX_FROM_INDEX" = "1" ] || [ -f "$PBX" ]; then
   for f in "${FILES[@]}"; do
     base=$(basename "$f")
-    n=$(grep -c -F "$base" "$PBX" || true)
+    n=$(count_refs "$base")
     if [ "$n" -eq 0 ]; then
       printf '%s: 未登记到 project.pbxproj —— PBXBuildFile / PBXFileReference / group children / PBXSourcesBuildPhase 四处都要补，否则 CI 报找不到符号\n' "$base"
       status=1

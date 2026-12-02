@@ -4,6 +4,9 @@
 *.swift      text eol=lf
 *.sh         text eol=lf
 *.awk        text eol=lf
+# git 直接 exec 钩子脚本，CRLF 会导致 bad interpreter
+scripts/git-hooks/*  text eol=lf
+scripts/*            text eol=lf
 *.pbxproj    text eol=lf
 *.xcscheme   text eol=lf
 *.plist      text eol=lf

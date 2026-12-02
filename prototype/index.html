@@ -466,7 +466,8 @@
   .acard:hover{border-color:rgba(255,255,255,.14);transform:translateY(-1px)}
   .acard.dead{border-color:rgba(226,75,74,.4)}
   .acard.fin{opacity:.58}
-  .acard-top{display:flex;gap:10px}
+  .acard-top{display:flex;gap:10px;cursor:pointer;border-radius:9px;transition:.15s}
+  .acard-top:active{opacity:.86;transform:scale(.996)}
   .acover{
     width:96px;height:60px;border-radius:9px;flex:0 0 96px;position:relative;overflow:hidden;
     display:grid;place-items:center;font-size:20px;font-weight:800;color:rgba(255,255,255,.9);
@@ -1562,7 +1563,7 @@ function animeCardHTML(it){
     : '第 ' + ep + ' 集 · 连载中';
 
   return '<div class="acard' + (fin ? ' fin' : '') + (it.state === 'dead' ? ' dead' : '') + '" data-id="' + it.id + '">' +
-    '<div class="acard-top">' +
+    '<div class="acard-top" data-act="open">' +
       '<div class="acover" style="background:linear-gradient(140deg,' + it.c1 + ',' + it.c2 + ')">' + it.glyph +
         (it.total > 0 && !fin ? '<span class="ep">EP' + ep + '</span>' : '') +
         (it.state === 'dead' ? '<span class="bad">失效</span>' : '') +
@@ -1575,7 +1576,7 @@ function animeCardHTML(it){
       '</div>' +
     '</div>' +
     '<div class="aacts">' +
-      '<button class="mini ' + (it.state === 'dead' ? 'red' : 'pink') + '" data-act="open">' + (it.state === 'dead' ? '换链接' : '打开') + '</button>' +
+      (it.state === 'dead' ? '<button class="mini red" data-act="open">换链接</button>' : '') +
       '<button class="mini" data-act="bump">+1 集</button>' +
       '<span style="flex:1"></span>' +
       '<span class="site">' + esc(it.site) + '</span>' +

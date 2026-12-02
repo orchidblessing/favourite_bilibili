@@ -34,10 +34,7 @@ struct AnimeCardView: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 9) {
-            HStack(alignment: .top, spacing: 10) {
-                cover
-                info
-            }
+            summaryRow
             actionRow
         }
         .padding(10)
@@ -53,6 +50,29 @@ struct AnimeCardView: View {
                 )
         )
         .opacity(isFinished ? 0.6 : 1)
+    }
+
+    // MARK: - 主区域（点击封面 / 番名直接打开）
+
+    /// 点卡片上半区就走这里：链接失效时去换链接，否则直接打开。
+    private var primaryAction: () -> Void {
+        isDead ? onReplaceLink : onOpen
+    }
+
+    private var summaryRow: some View {
+        Button(action: primaryAction) {
+            HStack(alignment: .top, spacing: 10) {
+                cover
+                info
+            }
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(PressableStyle())
+        .accessibilityLabel(
+            item.title.isEmpty
+                ? (isDead ? "未命名番剧，链接失效，点击更换链接" : "未命名番剧")
+                : (isDead ? "\(item.title)，链接失效，点击更换链接" : item.title)
+        )
     }
 
     // MARK: - 封面
@@ -180,12 +200,14 @@ struct AnimeCardView: View {
 
     private var actionRow: some View {
         HStack(spacing: 6) {
-            actionButton(
-                title: isDead ? "换链接" : "打开",
-                icon: isDead ? "link" : (AnimeLink.bvid(in: item.url) != nil ? "play.rectangle.fill" : "globe"),
-                tint: isDead ? AnimeLinkState.dead.tint : accent,
-                action: isDead ? onReplaceLink : onOpen
-            )
+            if isDead {
+                actionButton(
+                    title: "换链接",
+                    icon: "link",
+                    tint: AnimeLinkState.dead.tint,
+                    action: onReplaceLink
+                )
+            }
 
             actionButton(title: "+1 集", icon: "plus", tint: .secondary, action: onBump)
 
@@ -268,5 +290,15 @@ struct AnimeCardView: View {
                 .background(Color(uiColor: .tertiarySystemFill), in: Capsule())
         }
         .buttonStyle(.plain)
+    }
+}
+
+/// 卡片主区域按下时轻微缩放 + 变淡，替代按钮本身的默认高亮。
+private struct PressableStyle: ButtonStyle {
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .scaleEffect(configuration.isPressed ? 0.97 : 1)
+            .opacity(configuration.isPressed ? 0.86 : 1)
+            .animation(.easeOut(duration: 0.12), value: configuration.isPressed)
     }
 }

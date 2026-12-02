@@ -37,7 +37,7 @@ struct FollowGroup: Identifiable, Equatable {
     static let allId: Int64 = 0
     static let all = FollowGroup(id: allId, name: "全部关注", count: nil)
 
-    var isAll: Bool { id == allId }
+    var isAll: Bool { id == Self.allId }
 }
 
 // MARK: - 关注流条目

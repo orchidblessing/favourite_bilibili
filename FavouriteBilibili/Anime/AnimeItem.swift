@@ -102,7 +102,7 @@ enum AnimeWeek {
 
     /// 两个日期相差几个自然周（按周一取整）。
     static func weekDiff(fromISO iso: String, to date: Date) -> Int {
-        guard let from = date(fromISO: iso) else { return 0 }
+        guard let from = Self.date(fromISO: iso) else { return 0 }
         let cal = calendar
         let days = cal.dateComponents([.day], from: monday(of: from), to: monday(of: date)).day ?? 0
         return Int((Double(days) / 7.0).rounded())

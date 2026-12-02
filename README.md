@@ -157,11 +157,13 @@ git push -u origin main
 | 风险 | 处理方式 |
 | --- | --- |
 | 凭证泄露到仓库 | 仓库内**不存在**任何 Apple ID、密码、Cookie、SESSDATA、Token、证书、私钥。CI 里有一步会扫描疑似凭证并在发现时**直接让构建失败**。 |
-| 凭证落盘明文 | 登录凭证（SESSDATA / bili_jct / DedeUserID）只写入 iOS **Keychain**，`kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly`（仅本机、不同步 iCloud）。 |
+| 凭证落盘明文 | 登录凭证（SESSDATA / bili_jct / DedeUserID / buvid3）只写入 iOS **Keychain**，`kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly`（仅本机、不同步 iCloud）。 |
 | 凭证被日志带出 | 统一日志出口 `SafeLog` 只输出错误类型与错误码；**不打印** URL 查询串、请求头、Cookie、响应体。 |
 | 凭证被第三方收集 | 所有请求**直连** `api.bilibili.com` / `player.bilibili.com`，没有中间服务器，没有自建后端，没有埋点上报。 |
 | 请求被系统缓存 | `URLSessionConfiguration.httpCookieStorage = nil`、`httpShouldSetCookies = false`，不让系统 Cookie 仓库参与。 |
 | 登录页 cookie 残留 | 登录 WebView 使用 `nonPersistent` 数据存储，拿到凭证后立刻写入 Keychain 并随视图销毁。 |
+| 登录过程跳出 App | 登录页拦截 `bilibili://` 等自定义 scheme，并让 WebKit 跳过「尝试拉起关联 App」，登录全程留在登录面板内。 |
+| 登录交付依赖时序 | 用 `WKHTTPCookieStoreObserver` 监听 cookie 变化，`SESSDATA` 一出现立即交付，不依赖页面加载完成回调。 |
 
 ## 合规边界
 

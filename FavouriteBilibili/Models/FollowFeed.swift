@@ -40,6 +40,32 @@ struct FollowGroup: Identifiable, Equatable {
     var isAll: Bool { id == Self.allId }
 }
 
+// MARK: - 分组顺序偏好
+
+/// 分组 tab 顺序的持久化：「排第一位 = 打开 App 的默认页」。
+///
+/// 顺序本身来自 `GroupOrderSheet` 的拖动，这里只负责存 / 取，
+/// 以及冷启动时算出默认落位的分组 id。
+enum FeedGroupOrder {
+    static let key = "feed.groupOrder.v1"
+
+    /// 保存下来的分组 id 顺序（可能含当前账号已不存在的 id，用之前要过滤）。
+    static var savedIds: [Int64] {
+        (UserDefaults.standard.string(forKey: key) ?? "")
+            .split(separator: ",")
+            .compactMap { Int64($0) }
+    }
+
+    /// 冷启动默认进入的分组：排序第一位；没保存过顺序时退回「全部关注」。
+    static var defaultGroupId: Int64 {
+        savedIds.first ?? FollowGroup.allId
+    }
+
+    static func save(_ ids: [Int64]) {
+        UserDefaults.standard.set(ids.map(String.init).joined(separator: ","), forKey: key)
+    }
+}
+
 // MARK: - 关注流条目
 
 /// 首页瀑布流的一张卡片。

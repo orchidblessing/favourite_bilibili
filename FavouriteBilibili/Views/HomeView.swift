@@ -6,10 +6,13 @@ struct HomeView: View {
     @Binding var selectedTab: AppTab
 
     @EnvironmentObject private var auth: AuthStore
+    @Environment(\.scenePhase) private var scenePhase
     @StateObject private var model = FollowFeedViewModel()
 
     @State private var isShowingLogin = false
     @State private var isShowingGroupOrder = false
+    /// 离开前台的时间，用来区分「切出去几秒」和「隔了一会儿再打开」。
+    @State private var leftActiveAt: Date?
 
     var body: some View {
         NavigationStack {
@@ -42,6 +45,17 @@ struct HomeView: View {
             }
             .onReceive(NotificationCenter.default.publisher(for: .feedGroupOrderChanged)) { _ in
                 model.reloadOrder()
+            }
+            .onChange(of: scenePhase) { phase in
+                if phase == .background {
+                    leftActiveAt = Date()
+                } else if phase == .active {
+                    // 只有离开得够久才视为「重新打开」；切出去回个消息不会被拽回默认页。
+                    let away = leftActiveAt.map { Date().timeIntervalSince($0) } ?? 0
+                    leftActiveAt = nil
+                    guard auth.isSignedIn, away >= 300 else { return }
+                    model.returnToDefaultPage()
+                }
             }
             .sheet(isPresented: $isShowingLogin) {
                 BilibiliLoginSheet()
@@ -352,10 +366,12 @@ final class FollowFeedViewModel: ObservableObject {
     @Published private(set) var phase: LoadingPhase = .idle
     @Published private(set) var updatedAt: Date?
     @Published private(set) var upCount: Int = 0
-    @Published private(set) var selectedGroupId: Int64 = FollowGroup.allId
+    /// 冷启动第一帧就落在「排序第一位」，而不是固定的「全部关注」。
+    @Published private(set) var selectedGroupId: Int64 = FeedGroupOrder.defaultGroupId
 
     private var didBootstrap = false
-    private let orderKey = "feed.groupOrder.v1"
+    /// 分组列表到手后是否已经按默认页落位；只做一次，之后尊重用户手动切换。
+    private var hasPickedInitialGroup = false
 
     nonisolated init() {}
 
@@ -402,6 +418,14 @@ final class FollowFeedViewModel: ObservableObject {
     func bootstrap() async {
         guard !didBootstrap else { return }
         didBootstrap = true
+
+        // 先按持久化的「排序第一位」同步落位，不等分组接口回来 ——
+        // 这样即使网络慢 / 分组请求失败，选中的也是用户设的默认页，而不是「全部」。
+        if !hasPickedInitialGroup {
+            hasPickedInitialGroup = true
+            selectedGroupId = FeedGroupOrder.defaultGroupId
+        }
+
         await loadAll()
     }
 
@@ -411,9 +435,7 @@ final class FollowFeedViewModel: ObservableObject {
         do {
             let fetched = try await FollowFeedService.shared.groups()
             groups = ordered(fetched)
-            if !groups.contains(where: { $0.id == selectedGroupId }) {
-                selectedGroupId = groups.first?.id ?? FollowGroup.allId
-            }
+            applyDefaultSelectionIfNeeded()
         } catch {
             SafeLog.error(error)
             if videos.isEmpty { phase = .failed(Self.message(for: error)) }
@@ -457,6 +479,8 @@ final class FollowFeedViewModel: ObservableObject {
 
     func reloadForAccountChange() async {
         didBootstrap = false
+        hasPickedInitialGroup = false
+        selectedGroupId = FeedGroupOrder.defaultGroupId
         videos = []
         upCount = 0
         updatedAt = nil
@@ -466,6 +490,7 @@ final class FollowFeedViewModel: ObservableObject {
 
     func unloadForGuest() {
         didBootstrap = false
+        hasPickedInitialGroup = false
         videos = []
         upCount = 0
         updatedAt = nil
@@ -474,20 +499,49 @@ final class FollowFeedViewModel: ObservableObject {
         selectedGroupId = FollowGroup.allId
     }
 
-    /// 排序弹层保存后由通知触发，只重排现有分组，不重新发请求。
+    /// 排序弹层保存后由通知触发：只重排现有分组，需要换分组时才重新拉内容。
+    ///
+    /// 停在默认页（原来的第一位）时跟着新的第一位走；用户手动切到了别的分组就不打扰他。
     func reloadOrder() {
+        let previousDefault = groups.first?.id
         groups = ordered(groups)
+        let newDefault = groups.first?.id ?? FollowGroup.allId
+
+        let selectedStillExists = groups.contains { $0.id == selectedGroupId }
+        if !selectedStillExists || (selectedGroupId == previousDefault && newDefault != selectedGroupId) {
+            select(newDefault)
+        }
+    }
+
+    // MARK: 默认分组
+
+    /// 分组列表到手后只做一件事：选中的分组已不存在（被删 / 换了账号）就回退。
+    ///
+    /// 默认页本身在 `bootstrap()` 里已经按 `FeedGroupOrder.defaultGroupId` 落好，
+    /// 这里不再用 `groups.first` 覆盖，避免服务端顺序跟本地排序不一致时把人拽去「全部」。
+    private func applyDefaultSelectionIfNeeded() {
         if !groups.contains(where: { $0.id == selectedGroupId }) {
             selectedGroupId = groups.first?.id ?? FollowGroup.allId
         }
     }
 
+    /// 从后台回到前台（离开较久）时回到默认页；已经停在默认页就什么都不做。
+    func returnToDefaultPage() {
+        let saved = FeedGroupOrder.defaultGroupId
+        let hasRealGroups = groups.contains { !$0.isAll }
+        // 分组列表还没到手时先信持久化的 id；已到手则校验它是否还在（被删 / 换账号）。
+        let target: Int64 = (hasRealGroups && !groups.contains { $0.id == saved })
+            ? (groups.first?.id ?? saved)
+            : saved
+
+        guard target != selectedGroupId else { return }
+        select(target)
+    }
+
     // MARK: 顺序持久化
 
     private func ordered(_ fetched: [FollowGroup]) -> [FollowGroup] {
-        let saved = (UserDefaults.standard.string(forKey: orderKey) ?? "")
-            .split(separator: ",")
-            .compactMap { Int64($0) }
+        let saved = FeedGroupOrder.savedIds
 
         var result: [FollowGroup] = []
         for id in saved {

@@ -16,8 +16,6 @@ struct GroupOrderSheet: View {
     @State private var groups: [FollowGroup] = []
     @State private var phase: LoadingPhase = .idle
 
-    private let orderKey = "feed.groupOrder.v1"
-
     var body: some View {
         NavigationStack {
             content
@@ -61,11 +59,17 @@ struct GroupOrderSheet: View {
                     }
                     .onMove(perform: move)
                 } footer: {
-                    Text("拖动调整顺序。排第一位的分组会作为打开 App 的默认页 —— 可以是某个分组，也可以是「全部关注」。")
+                    Text("拖动调整顺序。排第一位的「\(defaultGroupName)」会作为打开 App 的默认页 —— 可以是某个分组，也可以是「全部关注」。")
                 }
             }
             .environment(\.editMode, .constant(.active))
         }
+    }
+
+    /// footer 里回显「当前默认页」，避免排序后不确定到底记住了谁。
+    private var defaultGroupName: String {
+        guard let first = groups.first else { return "全部关注" }
+        return first.isAll ? "全部关注" : first.name
     }
 
     private func row(for group: FollowGroup) -> some View {
@@ -100,8 +104,7 @@ struct GroupOrderSheet: View {
     }
 
     private func save() {
-        let ids = groups.map { String($0.id) }.joined(separator: ",")
-        UserDefaults.standard.set(ids, forKey: orderKey)
+        FeedGroupOrder.save(groups.map(\.id))
         NotificationCenter.default.post(name: .feedGroupOrderChanged, object: nil)
         dismiss()
     }
@@ -120,9 +123,7 @@ struct GroupOrderSheet: View {
     }
 
     private func ordered(_ fetched: [FollowGroup]) -> [FollowGroup] {
-        let saved = (UserDefaults.standard.string(forKey: orderKey) ?? "")
-            .split(separator: ",")
-            .compactMap { Int64($0) }
+        let saved = FeedGroupOrder.savedIds
 
         var result: [FollowGroup] = []
         for id in saved {

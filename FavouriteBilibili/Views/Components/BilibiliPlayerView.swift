@@ -100,6 +100,55 @@ struct BilibiliPlayerView: UIViewRepresentable {
         }
       }
 
+      function injectLayoutFix() {
+        if (document.getElementById('__fbLayoutFix')) { return; }
+        var style = document.createElement('style');
+        style.id = '__fbLayoutFix';
+        style.textContent = [
+          '.gsl-wrap.gsl-wide,.gsl-wrap.gsl-web-full,.gsl-wrap.gsl-full{width:100vw!important;height:100vh!important;right:0!important;bottom:0!important}',
+          '.gsl-wrap.gsl-wide .gsl-area,.gsl-wrap.gsl-web-full .gsl-area,.gsl-wrap.gsl-full .gsl-area{width:100%!important}',
+          '.gsl-wrap.gsl-wide video,.gsl-wrap.gsl-web-full video,.gsl-wrap.gsl-full video{width:100%!important;height:100%!important;object-fit:contain!important}'
+        ].join('');
+        var parent = document.head || document.documentElement;
+        if (parent) { parent.appendChild(style); }
+      }
+
+      var nudging = false;
+
+      function applyWideFix() {
+        var wrap = document.querySelector('.gsl-wrap');
+        if (!wrap || !wrap.classList) { return; }
+        var isWide = wrap.classList.contains('gsl-wide')
+          || wrap.classList.contains('gsl-web-full')
+          || wrap.classList.contains('gsl-full');
+        if (isWide) {
+          wrap.style.setProperty('width', '100vw', 'important');
+          wrap.style.setProperty('height', '100vh', 'important');
+        } else if (wrap.style.getPropertyValue('width') === '100vw') {
+          // 退出宽屏后把强制尺寸撤掉，否则回到小窗时容器还是整屏。
+          wrap.style.removeProperty('width');
+          wrap.style.removeProperty('height');
+        }
+      }
+
+      function nudgeLayout() {
+        if (nudging) { return; }
+        nudging = true;
+        applyWideFix();
+        try { window.dispatchEvent(new Event('resize')); } catch (error) {}
+        window.setTimeout(function () { nudging = false; }, 120);
+      }
+
+      if (document.head) {
+        injectLayoutFix();
+      } else {
+        document.addEventListener('DOMContentLoaded', injectLayoutFix, { once: true });
+      }
+
+      window.addEventListener('resize', function () {
+        window.setTimeout(nudgeLayout, 60);
+      });
+
       document.addEventListener('click', function (event) {
         var target = event.target;
         if (!target || target.tagName !== 'VIDEO') { return; }
@@ -128,6 +177,11 @@ struct BilibiliPlayerView: UIViewRepresentable {
         if (active === lastFullscreen) { return; }
         lastFullscreen = active;
         post({ type: 'fullscreen', active: active });
+        if (active) {
+          // WebView 尺寸变化会晚于这次上报，稍后催两次重排，让宽屏容器按新尺寸重新计算。
+          window.setTimeout(nudgeLayout, 320);
+          window.setTimeout(nudgeLayout, 760);
+        }
       }, 300);
     })();
     """

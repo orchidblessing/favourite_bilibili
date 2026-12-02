@@ -4,9 +4,12 @@ import UIKit
 struct VideoDetailView: View {
     let video: VideoSummary
 
+    @EnvironmentObject private var animeStore: AnimeStore
     @Environment(\.openURL) private var openURL
     @State private var detail: VideoDetail?
     @State private var loadError: String?
+    @State private var isQuickAddPresented = false
+    @State private var toast: String?
 
     var body: some View {
         ScrollView {
@@ -57,7 +60,14 @@ struct VideoDetailView: View {
         .navigationTitle("视频")
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
-            ToolbarItem(placement: .navigationBarTrailing) {
+            ToolbarItemGroup(placement: .navigationBarTrailing) {
+                Button {
+                    isQuickAddPresented = true
+                } label: {
+                    Image(systemName: isTracked ? "calendar.badge.checkmark" : "calendar.badge.plus")
+                }
+                .accessibilityLabel(isTracked ? "已在追番列表，可更新链接" : "加入追番")
+
                 Button {
                     openInBilibiliApp()
                 } label: {
@@ -66,8 +76,48 @@ struct VideoDetailView: View {
                 .accessibilityLabel("在哔哩哔哩客户端中打开")
             }
         }
+        .sheet(isPresented: $isQuickAddPresented) {
+            AnimeQuickAddSheet(
+                bvid: video.bvid,
+                title: detail?.title ?? video.title,
+                coverURL: video.coverURL,
+                ownerName: detail?.owner.name ?? video.ownerName
+            ) { message in
+                showToast(message)
+            }
+        }
+        .overlay(alignment: .bottom) {
+            if let toast {
+                Text(toast)
+                    .font(.system(size: 12.5, weight: .medium))
+                    .foregroundStyle(.white)
+                    .padding(.horizontal, 14)
+                    .padding(.vertical, 9)
+                    .background(Color(uiColor: .darkGray).opacity(0.92), in: Capsule())
+                    .padding(.bottom, 26)
+                    .transition(.move(edge: .bottom).combined(with: .opacity))
+            }
+        }
         .task {
             await loadDetail()
+        }
+    }
+
+    /// 这条视频是不是已经作为主链接 / 备用链接存在追番列表里。
+    private var isTracked: Bool {
+        animeStore.items.contains { item in
+            AnimeLink.bvid(in: item.url) == video.bvid
+                || item.altLinks.contains { AnimeLink.bvid(in: $0) == video.bvid }
+        }
+    }
+
+    private func showToast(_ text: String) {
+        withAnimation(.easeOut(duration: 0.18)) { toast = text }
+        let snapshot = text
+        DispatchQueue.main.asyncAfter(deadline: .now() + 2.0) {
+            if toast == snapshot {
+                withAnimation(.easeIn(duration: 0.18)) { toast = nil }
+            }
         }
     }
 
@@ -155,4 +205,5 @@ struct VideoDetailView: View {
             )
         )
     }
+    .environmentObject(AnimeStore())
 }

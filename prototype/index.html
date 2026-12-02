@@ -3,7 +3,7 @@
 <head>
 <meta charset="UTF-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-<title>FavouriteBilibili · 关注瀑布流 原型</title>
+<title>FavouriteBilibili · 原型 v0.4</title>
 <style>
   :root{
     --bg:#0A0B0E;
@@ -438,6 +438,137 @@
   }
   .toast.on{opacity:1;transform:translate(-50%,0)}
 
+  /* ---------------- 追番 ---------------- */
+  .day-strip{display:flex;gap:5px;padding:2px 12px 12px}
+  .day{
+    flex:1;text-align:center;padding:6px 0 5px;border-radius:10px;background:var(--panel);
+    border:1px solid rgba(255,255,255,.05);cursor:pointer;transition:.16s;user-select:none;
+  }
+  .day:hover{background:rgba(255,255,255,.07)}
+  .day .w{font-size:10.5px;color:var(--text-3)}
+  .day .d{font-size:13.5px;font-weight:700;margin-top:1px}
+  .day .dot{width:3px;height:3px;border-radius:50%;background:var(--pink);margin:3px auto 0;opacity:.8}
+  .day .dot.hide{visibility:hidden}
+  .day.today{border-color:rgba(251,114,153,.5)}
+  .day.today .w,.day.today .d{color:#FFB3C7}
+  .day.on{background:linear-gradient(135deg,#FB7299,#FF8FB0);border-color:transparent}
+  .day.on .w{color:#5A1B2C}
+  .day.on .d{color:#2A0A13}
+  .day.on .dot{background:#2A0A13;opacity:.6}
+  .anime-toggle{font-size:10.5px;font-weight:700;color:var(--text-3);cursor:pointer;transition:.15s;white-space:nowrap}
+  .anime-toggle:hover{color:var(--text-2)}
+  .anime-toggle.on{color:var(--pink)}
+  .anime-list{padding:4px 12px 100px;display:flex;flex-direction:column;gap:9px}
+  .acard{
+    background:var(--panel);border:1px solid rgba(255,255,255,.06);border-radius:14px;padding:9px;
+    transition:.18s;
+  }
+  .acard:hover{border-color:rgba(255,255,255,.14);transform:translateY(-1px)}
+  .acard.dead{border-color:rgba(226,75,74,.4)}
+  .acard.fin{opacity:.58}
+  .acard-top{display:flex;gap:10px}
+  .acover{
+    width:96px;height:60px;border-radius:9px;flex:0 0 96px;position:relative;overflow:hidden;
+    display:grid;place-items:center;font-size:20px;font-weight:800;color:rgba(255,255,255,.9);
+  }
+  .acover .ep{
+    position:absolute;left:5px;top:5px;font-size:9px;font-weight:800;padding:2px 5px;border-radius:5px;
+    background:rgba(0,0,0,.55);color:#fff;letter-spacing:.2px;
+  }
+  .acover .bad{
+    position:absolute;right:5px;top:5px;font-size:9px;font-weight:800;padding:2px 5px;border-radius:5px;
+    background:#E24B4A;color:#fff;
+  }
+  .ainfo{flex:1;min-width:0;display:flex;flex-direction:column}
+  .atitle{
+    font-size:13.5px;font-weight:600;line-height:1.4;color:#EDEEF2;
+    display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;
+  }
+  .ameta{font-size:11px;color:var(--text-3);margin-top:5px;display:flex;align-items:center;gap:5px;flex-wrap:wrap}
+  .ameta .auto{font-size:9px;font-weight:800;color:var(--pink);background:var(--pink-soft);border-radius:5px;padding:1px 4px}
+  .abar{height:3px;border-radius:2px;background:rgba(255,255,255,.08);margin-top:7px;overflow:hidden}
+  .abar i{display:block;height:3px;border-radius:2px;background:var(--pink)}
+  .aacts{display:flex;align-items:center;gap:6px;margin-top:9px}
+  .mini{
+    border:none;font-family:inherit;font-size:11.5px;font-weight:700;padding:5px 9px;border-radius:10px;
+    background:rgba(255,255,255,.06);color:var(--text-2);cursor:pointer;transition:.15s;white-space:nowrap;
+  }
+  .mini:hover{background:rgba(255,255,255,.12);color:#fff}
+  .mini.pink{background:var(--pink-soft);color:#FFB3C7}
+  .mini.pink:hover{background:rgba(251,114,153,.24);color:#FFD0DC}
+  .mini.red{background:rgba(226,75,74,.14);color:#F09595}
+  .mini.red:hover{background:rgba(226,75,74,.24);color:#FFC2C2}
+  .site{font-size:9.5px;color:var(--text-3);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  .dots{
+    width:30px;height:26px;border-radius:10px;background:rgba(255,255,255,.06);color:var(--text-2);
+    display:grid;place-items:center;font-size:12px;cursor:pointer;flex:0 0 30px;
+  }
+  .dots:hover{background:rgba(255,255,255,.12);color:#fff}
+  .anime-empty{
+    border:1px dashed rgba(255,255,255,.14);border-radius:14px;padding:38px 0;text-align:center;
+    font-size:11.5px;color:var(--text-3);line-height:1.9;
+  }
+
+  /* 链接维护 sheet */
+  .lnk-sec{padding:0 6px;margin-bottom:9px}
+  .lnk-label{font-size:10.5px;color:var(--text-3);font-weight:700;letter-spacing:.4px;margin:0 4px 6px}
+  .lnk-card{background:rgba(255,255,255,.045);border:1px solid rgba(255,255,255,.06);border-radius:12px;padding:10px}
+  .lnk-title{font-size:12.5px;font-weight:700}
+  .lnk-url{
+    font-size:10.5px;color:var(--text-2);line-height:1.5;margin-top:4px;word-break:break-all;
+    font-family:ui-monospace,Menlo,monospace;
+  }
+  .lnk-row{display:flex;align-items:center;gap:6px;margin-top:8px;flex-wrap:wrap}
+  .lnk-badge{font-size:10px;font-weight:700;padding:2px 7px;border-radius:9px;display:inline-flex;align-items:center;gap:4px}
+  .lnk-badge.ok{color:#8FE3BB;background:rgba(74,222,128,.12)}
+  .lnk-badge.dead{color:#F09595;background:rgba(226,75,74,.14)}
+  .lnk-badge.unknown{color:var(--text-2);background:rgba(255,255,255,.07)}
+  .lnk-time{font-size:10px;color:var(--text-3)}
+  .lnk-input{
+    flex:1;min-width:0;background:rgba(255,255,255,.05);border:1px solid rgba(255,255,255,.08);
+    border-radius:9px;padding:8px 10px;color:var(--text);font-size:11.5px;font-family:inherit;outline:none;
+  }
+  .lnk-input:focus{border-color:rgba(251,114,153,.45)}
+  .lnk-alt + .lnk-alt{border-top:1px solid rgba(255,255,255,.06);margin-top:8px;padding-top:8px}
+  .lnk-alt .acts{display:flex;align-items:center;gap:10px;margin-top:6px;font-size:10.5px}
+  .lnk-alt .acts button{
+    border:none;background:none;font-family:inherit;font-size:10.5px;font-weight:700;
+    color:#FFB3C7;cursor:pointer;padding:0;
+  }
+  .lnk-alt .acts button.del{color:#F09595}
+  .lnk-alt .acts .host{margin-left:auto;color:var(--text-3);font-weight:400}
+  .lnk-foot-tip{font-size:10px;color:var(--text-3);line-height:1.7;margin:6px 4px 0}
+
+  /* 加入追番 sheet */
+  .qa-sec{padding:0 6px;margin-bottom:9px}
+  .qa-seg{display:flex;gap:4px;background:rgba(255,255,255,.06);border-radius:11px;padding:3px;margin:0 18px 10px}
+  .qa-seg-btn{flex:1;text-align:center;padding:7px 0;border-radius:9px;font-size:11.5px;font-weight:700;color:var(--text-2);cursor:pointer;transition:.15s}
+  .qa-seg-btn.on{background:linear-gradient(120deg,#FFC9D8,#FB7299);color:#2A0A13}
+  .qa-video{display:flex;gap:10px;align-items:center;background:rgba(255,255,255,.045);border:1px solid rgba(255,255,255,.06);border-radius:12px;padding:9px}
+  .qa-cover{width:78px;height:46px;border-radius:8px;display:grid;place-items:center;font-weight:800;font-size:15px;color:rgba(11,12,16,.72);flex:0 0 auto}
+  .qa-vt{font-size:12px;font-weight:600;line-height:1.45;max-height:2.9em;overflow:hidden}
+  .qa-vm{font-size:10.5px;color:var(--text-3);margin-top:3px}
+  .qa-vb{font-size:9.5px;color:var(--text-3);font-family:ui-monospace,Menlo,monospace;margin-top:2px}
+  .qa-row{display:flex;align-items:center;justify-content:space-between;gap:10px;margin-top:8px;font-size:11.5px;color:var(--text-2)}
+  .qa-select{
+    background:rgba(255,255,255,.06);border:1px solid rgba(255,255,255,.08);border-radius:8px;
+    color:var(--text);font-family:inherit;font-size:11.5px;padding:5px 8px;outline:none;
+  }
+  .qa-step{display:flex;align-items:center;gap:9px}
+  .qa-step button{
+    width:24px;height:24px;border-radius:7px;border:none;background:rgba(255,255,255,.09);
+    color:#fff;font-size:13px;font-family:inherit;cursor:pointer;
+  }
+  .qa-step button:hover{background:rgba(255,255,255,.16)}
+  .qa-step b{font-size:12px;min-width:36px;text-align:center;font-variant-numeric:tabular-nums}
+  .qa-pick{display:flex;align-items:center;gap:9px;padding:8px 2px;cursor:pointer}
+  .qa-pick + .qa-pick{border-top:1px solid rgba(255,255,255,.06)}
+  .qa-pick .t{font-size:12px;font-weight:600;line-height:1.4;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  .qa-pick .m{font-size:10px;color:var(--text-3);margin-top:2px}
+  .qa-pick .m .same{color:#FFB3C7}
+  .qa-pick .r{margin-left:auto;width:16px;height:16px;border-radius:50%;border:1.5px solid rgba(255,255,255,.2);flex:0 0 auto}
+  .qa-pick.on .r{border-color:var(--pink);background:var(--pink);box-shadow:inset 0 0 0 3px #14161C}
+
   /* ---------------- 右侧说明面板 ---------------- */
   .side{flex:0 0 372px;max-width:420px;padding-top:6px}
   .side .kicker{font-size:11px;letter-spacing:2.4px;color:var(--pink);font-weight:700;text-transform:uppercase}
@@ -517,11 +648,14 @@
             <svg viewBox="0 0 24 24"><path d="M3 10.5 12 3l9 7.5"/><path d="M5 9.8V20a1 1 0 0 0 1 1h4v-6h4v6h4a1 1 0 0 0 1-1V9.8"/></svg>
             <span>推荐</span>
           </div>
+          <div class="tab" data-tab="anime">
+            <svg viewBox="0 0 24 24"><rect x="3" y="5" width="18" height="16" rx="3"/><path d="M8 3v4M16 3v4M3 10h18"/></svg>
+            <span>追番</span>
+          </div>
           <div class="tab" data-tab="search">
             <svg viewBox="0 0 24 24"><circle cx="11" cy="11" r="7"/><path d="m16.5 16.5 4 4"/></svg>
             <span>搜索</span>
-          </div>
-          <div class="tab" data-tab="profile">
+          </div>          <div class="tab" data-tab="profile">
             <svg viewBox="0 0 24 24"><circle cx="12" cy="8" r="4"/><path d="M4.5 21c0-4.1 3.4-6.5 7.5-6.5s7.5 2.4 7.5 6.5"/></svg>
             <span>我的</span>
           </div>
@@ -549,6 +683,7 @@
         </div>
         <div class="tabbar">
           <div class="tab" data-tab="feed"><svg viewBox="0 0 24 24"><path d="M3 10.5 12 3l9 7.5"/><path d="M5 9.8V20a1 1 0 0 0 1 1h4v-6h4v6h4a1 1 0 0 0 1-1V9.8"/></svg><span>推荐</span></div>
+          <div class="tab" data-tab="anime"><svg viewBox="0 0 24 24"><rect x="3" y="5" width="18" height="16" rx="3"/><path d="M8 3v4M16 3v4M3 10h18"/></svg><span>追番</span></div>
           <div class="tab active" data-tab="search"><svg viewBox="0 0 24 24"><circle cx="11" cy="11" r="7"/><path d="m16.5 16.5 4 4"/></svg><span>搜索</span></div>
           <div class="tab" data-tab="profile"><svg viewBox="0 0 24 24"><circle cx="12" cy="8" r="4"/><path d="M4.5 21c0-4.1 3.4-6.5 7.5-6.5s7.5 2.4 7.5 6.5"/></svg><span>我的</span></div>
         </div>
@@ -595,8 +730,45 @@
         </div>
         <div class="tabbar">
           <div class="tab" data-tab="feed"><svg viewBox="0 0 24 24"><path d="M3 10.5 12 3l9 7.5"/><path d="M5 9.8V20a1 1 0 0 0 1 1h4v-6h4v6h4a1 1 0 0 0 1-1V9.8"/></svg><span>推荐</span></div>
+          <div class="tab" data-tab="anime"><svg viewBox="0 0 24 24"><rect x="3" y="5" width="18" height="16" rx="3"/><path d="M8 3v4M16 3v4M3 10h18"/></svg><span>追番</span></div>
           <div class="tab" data-tab="search"><svg viewBox="0 0 24 24"><circle cx="11" cy="11" r="7"/><path d="m16.5 16.5 4 4"/></svg><span>搜索</span></div>
           <div class="tab active" data-tab="profile"><svg viewBox="0 0 24 24"><circle cx="12" cy="8" r="4"/><path d="M4.5 21c0-4.1 3.4-6.5 7.5-6.5s7.5 2.4 7.5 6.5"/></svg><span>我的</span></div>
+        </div>
+      </div>
+
+      <!-- ============ 追番 ============ -->
+      <div class="view hidden" id="viewAnime">
+        <div class="statusbar">
+          <span>9:41</span>
+          <span class="right"><span class="sig"><i></i><i></i><i></i><i></i></span><span class="wifi"></span><span class="bat"></span></span>
+        </div>
+        <div class="topbar">
+          <div>
+            <div class="brandline"><h1>追番</h1></div>
+            <div class="sub" id="animeWeekRange">本周 12月1日 – 12月7日</div>
+          </div>
+          <div style="display:flex;gap:8px">
+            <div class="icon-btn" id="btnAnimeManage" title="追番管理">☰</div>
+            <div class="icon-btn" id="btnAnimeAdd" title="添加番剧">＋</div>
+          </div>
+        </div>
+
+        <div class="day-strip" id="dayStrip"></div>
+
+        <div class="meta-line" style="justify-content:space-between">
+          <span id="animeStats">共 0 部</span>
+          <span class="anime-toggle on" id="btnShowFinished">✓ 显示完结</span>
+        </div>
+
+        <div class="scroll" id="animeScroll">
+          <div class="anime-list" id="animeList"></div>
+        </div>
+
+        <div class="tabbar">
+          <div class="tab" data-tab="feed"><svg viewBox="0 0 24 24"><path d="M3 10.5 12 3l9 7.5"/><path d="M5 9.8V20a1 1 0 0 0 1 1h4v-6h4v6h4a1 1 0 0 0 1-1V9.8"/></svg><span>推荐</span></div>
+          <div class="tab active" data-tab="anime"><svg viewBox="0 0 24 24"><rect x="3" y="5" width="18" height="16" rx="3"/><path d="M8 3v4M16 3v4M3 10h18"/></svg><span>追番</span></div>
+          <div class="tab" data-tab="search"><svg viewBox="0 0 24 24"><circle cx="11" cy="11" r="7"/><path d="m16.5 16.5 4 4"/></svg><span>搜索</span></div>
+          <div class="tab" data-tab="profile"><svg viewBox="0 0 24 24"><circle cx="12" cy="8" r="4"/><path d="M4.5 21c0-4.1 3.4-6.5 7.5-6.5s7.5 2.4 7.5 6.5"/></svg><span>我的</span></div>
         </div>
       </div>
 
@@ -608,7 +780,12 @@
         </div>
         <div class="detail-head">
           <div class="d-btn" id="btnBack">‹</div>
-          <div class="d-btn" id="btnMore">⋯</div>
+          <div style="display:flex;gap:8px">
+            <div class="d-btn" id="btnTrack" title="加入追番">
+              <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="#fff" stroke-width="1.9"><rect x="3" y="5" width="18" height="16" rx="3"/><path d="M8 3v4M16 3v4M3 10h18M12 14v5M9.5 16.5h5"/></svg>
+            </div>
+            <div class="d-btn" id="btnMore">⋯</div>
+          </div>
         </div>
         <div class="scroll" id="detailScroll"></div>
         <div class="dbottom">
@@ -662,6 +839,28 @@
         <div class="sheet-foot"><button class="btn ghost wide" data-close>取消</button></div>
       </div>
 
+      <!-- 链接维护 sheet -->
+      <div class="sheet" id="sheetLink">
+        <div class="grab"></div>
+        <h3>维护链接</h3>
+        <div class="desc">换主链接时旧地址会自动进备用，随时能切回来。</div>
+        <div class="sheet-body" id="linkBody"></div>
+        <div class="sheet-foot"><button class="btn ghost wide" data-close>完成</button></div>
+      </div>
+
+      <!-- 加入追番 sheet（从详情页进入） -->
+      <div class="sheet" id="sheetQuickAdd">
+        <div class="grab"></div>
+        <h3>加入追番</h3>
+        <div class="desc" id="qaDesc">这条视频能站内播放，直接记进追番列表。</div>
+        <div id="qaSeg"></div>
+        <div class="sheet-body" id="qaBody"></div>
+        <div class="sheet-foot">
+          <button class="btn ghost" style="flex:1" data-close>取消</button>
+          <button class="btn" style="flex:1.5" id="qaConfirm">创建</button>
+        </div>
+      </div>
+
       <div class="toast" id="toast"></div>
       <div class="homebar"></div>
     </div>
@@ -670,12 +869,41 @@
 
 <!-- ============ 说明面板 ============ -->
 <div class="side">
-  <div class="kicker">Prototype · v0.2</div>
+  <div class="kicker" id="protoKicker">Prototype · v0.3</div>
   <h2>首页 = 关注 UP 的<br/>视频瀑布流</h2>
   <p class="lead">
     移植 resource-hub 已验证的链路：应用内登录抓 cookie → nav 校验 → 关注分组 → 按 UP 拉最新投稿 →
     打散成池 → 瀑布流。首页不掺平台推荐。
   </p>
+
+  <div class="block">
+    <div class="block-t">追番页（新增）</div>
+    <div class="states">
+      <button class="state-btn" id="jumpAnime">跳到追番页</button>
+      <button class="state-btn active" id="toggleAuto">自动 +1：开</button>
+    </div>
+    <ul class="tips" style="margin-top:12px">
+      <li>桌面版的 7 列周历 → 手机上改成 <b>7 个日期胶囊 + 当日列表</b>，今天高亮</li>
+      <li>当前集数 = 基准集数 + 过去了几周；超过总集数即判完结</li>
+      <li>B 站 BV 链接直接进站内详情页播放（和首页关注流同一条链路），外站才开应用内 Safari</li>
+      <li>链接失效时卡片标红，主按钮直接变「换链接」</li>
+      <li>换主链接时旧地址自动进备用；备用链接可一键切回</li>
+    </ul>
+  </div>
+
+  <div class="block">
+    <div class="block-t">加入追番（新增）</div>
+    <div class="states">
+      <button class="state-btn" id="jumpTrack">从详情页加入追番</button>
+    </div>
+    <ul class="tips" style="margin-top:12px">
+      <li>详情页右上「日历 +」→ 弹出「加入追番」，一条视频两件事：<b>新建番剧</b> 或 <b>换到已有番剧</b></li>
+      <li>新建时填 <b>更新日 / 更新时间 / 当前集数</b>（总集数可留空），保存后直接进周历并跳到那一天</li>
+      <li>更新已有时只换主链接，<b>旧地址自动进备用</b>，集数和更新日不动</li>
+      <li>如果这条 BV 已经作为主链接或备用链接存在，进弹层会默认停在「更新已有」并选中那部番</li>
+      <li>首页关注流点进详情页也一样能加，不用先切到追番页再手贴链接</li>
+    </ul>
+  </div>
 
   <div class="block">
     <div class="block-t">切换页面状态</div>
@@ -721,6 +949,19 @@
     </ul>
   </div>
 
+  <div class="block">
+    <div class="block-t">版本与存档</div>
+    <div class="states">
+      <span class="state-btn active" style="cursor:default" id="verNow">当前 v0.4</span>
+      <a class="state-btn" style="text-decoration:none" href="dist/v0.3/index.html" target="_blank">v0.3 存档 ↗</a>
+      <a class="state-btn" style="text-decoration:none" href="dist/v0.2/index.html" target="_blank">v0.2 存档 ↗</a>
+    </div>
+    <div class="hint" style="padding:9px 2px 0">
+      改动大的版本，先把当前 <b>index.html</b> 连同 README 复制到 <b>dist/&lt;版本&gt;/</b> 再动当前文件。
+      存档页是自包含的，可以单独打开。
+    </div>
+  </div>
+
   <div class="warn">
     <b>移植时必改一处：</b>现有 <code>BilibiliEndpoint.swift</code> 会给 api 带 <code>Origin</code> 头，
     参考项目实测会被判「未登录」（nav 返回 -101、playurl 掉 480P）。去掉即可。
@@ -728,6 +969,11 @@
 </div>
 
 <script>
+/* ================= 版本 ================= */
+// 改版本时同步：这里、<title>、右侧「当前 vX.Y」按钮，然后把旧版存档到 dist/<版本>/
+const PROTO_VERSION = 'v0.4';
+const PROTO_DATE = '2026-12-02';
+
 /* ================= 数据 ================= */
 // g = 该 UP 所属的关注分组（真实场景由 /x/relation/tag 返回，这里写死演示）
 const UPS = [
@@ -1110,7 +1356,10 @@ function bindEmptyBtns(){
 }
 
 /* ================= 详情 ================= */
+let detailIndex = 0;
+
 function openDetail(i){
+  detailIndex = i;
   const v = VIDEOS[i] || VIDEOS[0];
   const up = UPS[v.up];
   const rels = VIDEOS.filter((x,k) => k !== i).slice(0,3);
@@ -1183,14 +1432,528 @@ function openDetail(i){
   showView('detail');
 }
 
+/* ================= 追番 ================= */
+// 字段与桌面版「新番时间表」一致：day 周一=1 / ep 基准集数 / epWeek 基准周的周一 / total 0=未知
+const ANIME = [
+  { id:'a1', title:'转生为成人游戏魔法探险家（全 13 话）', day:7, ep:4,   total:12, epWeek:'2026-10-12', time:'00:30', site:'哔哩哔哩', glyph:'转', c1:'#3B2A55', c2:'#7B5CA8', url:'https://www.bilibili.com/video/BV165Jv6EEyq', state:'ok', checked:'2 小时前', alts:[] },
+  { id:'a2', title:'凡人修仙传', day:6, ep:197, total:0,  epWeek:'2026-10-19', time:'11:00', site:'agedm.io', glyph:'凡', c1:'#20323A', c2:'#4E7F8C', url:'https://www.agedm.io/play/20200283/1/196', state:'dead', checked:'3 分钟前', alts:['https://www.bilibili.com/bangumi/play/ss28747','https://mgnj.cc/play/20200283'] },
+  { id:'a3', title:'世界最强的魔女 就此开始动（全 12 话）', day:3, ep:2, total:12, epWeek:'2026-10-12', time:'21:00', site:'哔哩哔哩', glyph:'魔', c1:'#3A2140', c2:'#8A4C6D', url:'https://www.bilibili.com/video/BV1YpH166Ekf', state:'ok', checked:'昨天', alts:[] },
+  { id:'a4', title:'佐佐木与文鸟小哔 第二季', day:3, ep:12, total:12, epWeek:'2026-10-12', time:'23:00', site:'哔哩哔哩', glyph:'佐', c1:'#2B3346', c2:'#5A6E96', url:'https://www.bilibili.com/video/BV1Y9sU6oEWp', state:'blocked', checked:'昨天', alts:[] },
+  { id:'a5', title:'转生成为魔剑 第二季', day:3, ep:3, total:12, epWeek:'2026-10-12', time:'23:30', site:'哔哩哔哩', glyph:'剑', c1:'#2A2A3C', c2:'#6C5E8C', url:'https://www.bilibili.com/video/BV1zwpm6dEM6', state:'ok', checked:'2 天前', alts:[] },
+  { id:'a6', title:'重生归还者的魔法一定要特别 第二季', day:4, ep:2, total:12, epWeek:'2026-10-12', time:'01:15', site:'哔哩哔哩', glyph:'归', c1:'#23323C', c2:'#517A8A', url:'https://www.bilibili.com/video/BV1vMpm6QEou', state:'ok', checked:'3 天前', alts:[] },
+  { id:'a7', title:'和没有信徒的女神大人一起攻略异世界', day:7, ep:2, total:12, epWeek:'2026-10-12', time:'22:30', site:'哔哩哔哩', glyph:'神', c1:'#33263A', c2:'#6B4A72', url:'https://www.bilibili.com/video/BV1esy5ztEcC', state:'ok', checked:'2 天前', alts:[] },
+  { id:'a8', title:'乱世千金倪亚・利斯顿', day:2, ep:2, total:12, epWeek:'2026-10-12', time:'21:00', site:'哔哩哔哩', glyph:'千', c1:'#3A2A24', c2:'#8A6250', url:'https://www.bilibili.com/video/BV1jbpq6tE7V', state:'ok', checked:'昨天', alts:[] },
+  { id:'a9', title:'被放逐流放的开挂作弊赋予魔术师', day:2, ep:2, total:12, epWeek:'2026-10-12', time:'23:35', site:'哔哩哔哩', glyph:'赋', c1:'#2C2A3E', c2:'#615C8E', url:'https://www.bilibili.com/video/BV1TQpz6nEDj', state:'ok', checked:'4 天前', alts:[] },
+  { id:'a10', title:'转生后的大圣女 极力隐瞒圣女的身份', day:6, ep:5, total:12, epWeek:'2026-10-19', time:'21:00', site:'哔哩哔哩', glyph:'圣', c1:'#3A2C33', c2:'#8A5C6C', url:'https://www.bilibili.com/video/BV1Xx1uzLEDQ', state:'ok', checked:'5 天前', alts:[] }
+];
+
+let animeDay = ((new Date().getDay() + 6) % 7) + 1;
+let animeShowFinished = true;
+let animeAuto = true;
+let linkTarget = null;
+
+function mondayOf(d){
+  const x = new Date(d.getFullYear(), d.getMonth(), d.getDate());
+  x.setDate(x.getDate() - ((x.getDay() + 6) % 7));
+  return x;
+}
+function isoOf(d){
+  const p = n => String(n).padStart(2, '0');
+  return d.getFullYear() + '-' + p(d.getMonth() + 1) + '-' + p(d.getDate());
+}
+function weekDates(){
+  const m = mondayOf(new Date());
+  return Array.from({ length: 7 }, (_, i) => new Date(m.getFullYear(), m.getMonth(), m.getDate() + i));
+}
+function weekDiff(iso){
+  const a = new Date(iso + 'T00:00:00');
+  if (isNaN(a)) return 0;
+  return Math.round((mondayOf(new Date()) - mondayOf(a)) / 604800000);
+}
+function displayEp(it){
+  return animeAuto ? it.ep + Math.max(0, weekDiff(it.epWeek)) : it.ep;
+}
+function isFin(it){
+  return it.total > 0 && displayEp(it) > it.total;
+}
+function hostOf(u){
+  try { return new URL(u).hostname.replace(/^www\./, ''); } catch (e) { return ''; }
+}
+// 绝大多数追番链接就是 B 站 BV 页，直接进站内详情页（和首页关注流同一条链路）；
+// 只有外站链接才开应用内 Safari。bangumi/play/ss 这类不是 BV 页，仍走网页。
+function isBiliVideoLink(u){
+  return /BV[0-9A-Za-z]{10}/.test(u) || /(^|[/?&=])av\d{1,12}/i.test(u) || /b23\.tv/i.test(u);
+}
+function openAnimeLink(u){
+  if (isBiliVideoLink(u)){
+    const m = u.match(/BV[0-9A-Za-z]{10}/);
+    toast('站内详情页 · ' + (m ? m[0] : 'BV 视频') + '（与首页同一播放器）');
+  } else {
+    toast('应用内 Safari · ' + hostOf(u));
+  }
+}
+function normalizeURL(raw){
+  let t = raw.trim();
+  if (t.startsWith('//')) t = 'https:' + t;
+  if (t.startsWith('http://')) t = 'https://' + t.slice(7);
+  if (!/^https?:\/\//i.test(t) && t.includes('.')) t = 'https://' + t;
+  return t;
+}
+
+function renderAnime(){
+  const dates = weekDates();
+  const todayIso = isoOf(new Date());
+
+  $('#animeWeekRange').textContent =
+    '本周 ' + (dates[0].getMonth() + 1) + '月' + dates[0].getDate() + '日 – ' +
+    (dates[6].getMonth() + 1) + '月' + dates[6].getDate() + '日';
+
+  $('#dayStrip').innerHTML = dates.map((d, i) => {
+    const wd = i + 1;
+    const cnt = ANIME.filter(a => a.day === wd).length;
+    const cls = (wd === animeDay ? ' on' : '') + (isoOf(d) === todayIso ? ' today' : '');
+    return '<div class="day' + cls + '" data-day="' + wd + '">' +
+      '<div class="w">' + '一二三四五六日'[i] + '</div>' +
+      '<div class="d">' + d.getDate() + '</div>' +
+      '<div class="dot' + (cnt ? '' : ' hide') + '"></div>' +
+    '</div>';
+  }).join('');
+  $$('#dayStrip .day').forEach(el => {
+    el.onclick = () => { animeDay = Number(el.dataset.day); renderAnime(); };
+  });
+
+  const live = ANIME.filter(a => !isFin(a)).length;
+  $('#animeStats').textContent = '共 ' + ANIME.length + ' 部 · 连载 ' + live + ' · 已完结 ' + (ANIME.length - live);
+  $('#btnShowFinished').classList.toggle('on', animeShowFinished);
+  $('#btnShowFinished').textContent = (animeShowFinished ? '✓ ' : '○ ') + '显示完结';
+
+  let items = ANIME.filter(a => a.day === animeDay);
+  if (!animeShowFinished) items = items.filter(a => !isFin(a));
+  items.sort((a, b) => (a.time || '99:99').localeCompare(b.time || '99:99') || displayEp(a) - displayEp(b));
+
+  $('#animeList').innerHTML = items.length
+    ? items.map(animeCardHTML).join('')
+    : '<div class="anime-empty">这天没有番<br/>点右上角 ＋ 添加，或换到有番的日子</div>';
+
+  $$('#animeList .acard').forEach(card => {
+    const it = ANIME.find(a => a.id === card.dataset.id);
+    card.querySelectorAll('[data-act]').forEach(btn => {
+      btn.onclick = (e) => {
+        e.stopPropagation();
+        const act = btn.dataset.act;
+        if (act === 'open'){
+          if (it.state === 'dead') openLinkSheet(it);
+          else openAnimeLink(it.url);
+        }
+        if (act === 'bump') bumpEp(it);
+        if (act === 'link') openLinkSheet(it);
+      };
+    });
+  });
+}
+
+function animeCardHTML(it){
+  const ep = displayEp(it);
+  const fin = isFin(it);
+  const auto = animeAuto && ep > it.ep;
+  const pct = it.total > 0 ? Math.min(100, Math.round(ep / it.total * 100)) : 0;
+  const epText = it.total > 0
+    ? (fin ? '已完结 · ' + it.total + ' 集' : '第 ' + ep + ' / ' + it.total + ' 集')
+    : '第 ' + ep + ' 集 · 连载中';
+
+  return '<div class="acard' + (fin ? ' fin' : '') + (it.state === 'dead' ? ' dead' : '') + '" data-id="' + it.id + '">' +
+    '<div class="acard-top">' +
+      '<div class="acover" style="background:linear-gradient(140deg,' + it.c1 + ',' + it.c2 + ')">' + it.glyph +
+        (it.total > 0 && !fin ? '<span class="ep">EP' + ep + '</span>' : '') +
+        (it.state === 'dead' ? '<span class="bad">失效</span>' : '') +
+      '</div>' +
+      '<div class="ainfo">' +
+        '<div class="atitle">' + esc(it.title) + '</div>' +
+        '<div class="ameta"><span>' + (it.time || '时间未定') + '</span><span>·</span><span>' + epText + '</span>' +
+          (auto ? '<span class="auto">自动</span>' : '') + '</div>' +
+        (it.total > 0 ? '<div class="abar"><i style="width:' + pct + '%"></i></div>' : '') +
+      '</div>' +
+    '</div>' +
+    '<div class="aacts">' +
+      '<button class="mini ' + (it.state === 'dead' ? 'red' : 'pink') + '" data-act="open">' + (it.state === 'dead' ? '换链接' : '打开') + '</button>' +
+      '<button class="mini" data-act="bump">+1 集</button>' +
+      '<span style="flex:1"></span>' +
+      '<span class="site">' + esc(it.site) + '</span>' +
+      '<div class="dots" data-act="link" title="维护链接">⋯</div>' +
+    '</div>' +
+  '</div>';
+}
+
+function bumpEp(it){
+  it.ep = displayEp(it) + 1;
+  it.epWeek = isoOf(mondayOf(new Date()));
+  renderAnime();
+  toast(isFin(it) ? '「' + it.title + '」已完结' : '推进到第 ' + it.ep + ' 集');
+}
+
+/* ---------- 链接维护 ---------- */
+function openLinkSheet(it){
+  linkTarget = it;
+  renderLinkSheet();
+  openSheet('sheetLink');
+}
+
+function linkBadge(state){
+  if (state === 'dead') return '<span class="lnk-badge dead">● 链接失效</span>';
+  if (state === 'ok') return '<span class="lnk-badge ok">● 可访问</span>';
+  if (state === 'blocked') return '<span class="lnk-badge unknown">● 站点受限</span>';
+  return '<span class="lnk-badge unknown">● 未确认</span>';
+}
+
+function renderLinkSheet(){
+  const it = linkTarget;
+  if (!it) return;
+
+  $('#linkBody').innerHTML =
+    '<div class="lnk-sec">' +
+      '<div class="lnk-label">当前主链接</div>' +
+      '<div class="lnk-card">' +
+        '<div class="lnk-title">' + esc(it.title) + '</div>' +
+        '<div class="lnk-url">' + esc(it.url) + '</div>' +
+        '<div class="lnk-row">' + linkBadge(it.state) + '<span class="lnk-time">' + (it.checked || '还没检测过') + '</span>' +
+          '<span class="lnk-time" style="margin-left:auto">' + (isBiliVideoLink(it.url) ? '站内播放' : '应用内 Safari') + '</span>' +
+        '</div>' +
+        '<div class="lnk-row">' +
+          '<button class="mini" data-l="open">打开</button>' +
+          '<button class="mini" data-l="copy">复制</button>' +
+          '<button class="mini" data-l="check" id="lnkCheck">检测链接</button>' +
+          '<span style="flex:1"></span>' +
+          '<button class="mini ' + (it.state === 'dead' ? '' : 'red') + '" id="lnkMark">' +
+            (it.state === 'dead' ? '标记可用' : '标记失效') +
+          '</button>' +
+        '</div>' +
+      '</div>' +
+    '</div>' +
+    '<div class="lnk-sec">' +
+      '<div class="lnk-label">更换链接</div>' +
+      '<div class="lnk-card">' +
+        '<div class="lnk-row" style="margin-top:0">' +
+          '<input class="lnk-input" id="lnkNew" placeholder="粘贴新的播放页地址" />' +
+          '<button class="mini pink" id="lnkReplace">替换</button>' +
+        '</div>' +
+        '<div class="lnk-foot-tip">旧地址会自动收进备用列表，换错了还能切回来。</div>' +
+      '</div>' +
+    '</div>' +
+    '<div class="lnk-sec">' +
+      '<div class="lnk-label">备用链接 ' + it.alts.length + '</div>' +
+      '<div class="lnk-card">' +
+        (it.alts.length
+          ? it.alts.map((u, i) =>
+              '<div class="lnk-alt">' +
+                '<div class="lnk-url">' + esc(u) + '</div>' +
+                '<div class="acts">' +
+                  '<button data-alt="use" data-i="' + i + '">设为主链接</button>' +
+                  '<button class="del" data-alt="del" data-i="' + i + '">删除</button>' +
+                  '<span class="host">' + hostOf(u) + '</span>' +
+                '</div>' +
+              '</div>').join('')
+          : '<div style="font-size:11px;color:var(--text-3);line-height:1.7">还没有备用链接。把常看的几个站在这里各存一份，主链接挂了直接切。</div>') +
+        '<div class="lnk-row" style="margin-top:10px">' +
+          '<input class="lnk-input" id="lnkAlt" placeholder="添加备用链接" />' +
+          '<button class="mini" id="lnkAltAdd">添加</button>' +
+        '</div>' +
+      '</div>' +
+    '</div>';
+
+  $$('#linkBody [data-l]').forEach(b => {
+    b.onclick = () => {
+      if (b.dataset.l === 'open') openAnimeLink(linkTarget.url);
+      if (b.dataset.l === 'copy'){
+        if (navigator.clipboard) navigator.clipboard.writeText(linkTarget.url).catch(() => {});
+        toast('已复制当前主链接');
+      }
+      if (b.dataset.l === 'check') checkLinkNow();
+    };
+  });
+
+  $('#lnkReplace').onclick = () => {
+    const raw = $('#lnkNew').value.trim();
+    if (!raw){ toast('先粘贴新的播放页地址'); return; }
+    const url = normalizeURL(raw);
+    const old = linkTarget.url;
+    if (old && old !== url) linkTarget.alts.unshift(old);
+    linkTarget.alts = [...new Set(linkTarget.alts)].filter(u => u !== url);
+    linkTarget.url = url;
+    linkTarget.site = hostOf(url);
+    linkTarget.state = 'unknown';
+    linkTarget.checked = '';
+    renderLinkSheet();
+    renderAnime();
+    toast('主链接已更新，旧地址已存入备用');
+  };
+
+  $$('#linkBody [data-alt]').forEach(b => {
+    b.onclick = () => {
+      const i = Number(b.dataset.i);
+      if (b.dataset.alt === 'del'){
+        linkTarget.alts.splice(i, 1);
+        renderLinkSheet();
+        renderAnime();
+        toast('已删除备用链接');
+        return;
+      }
+      const url = linkTarget.alts[i];
+      if (!url) return;
+      const old = linkTarget.url;
+      linkTarget.alts.splice(i, 1);
+      if (old && old !== url) linkTarget.alts.unshift(old);
+      linkTarget.url = url;
+      linkTarget.site = hostOf(url);
+      linkTarget.state = 'unknown';
+      linkTarget.checked = '';
+      renderLinkSheet();
+      renderAnime();
+      toast('已切换主链接');
+    };
+  });
+
+  $('#lnkAltAdd').onclick = () => {
+    const raw = $('#lnkAlt').value.trim();
+    if (!raw){ toast('先粘贴地址'); return; }
+    const url = normalizeURL(raw);
+    if (url === linkTarget.url || linkTarget.alts.includes(url)){ toast('这个地址已经在列表里了'); return; }
+    linkTarget.alts.push(url);
+    renderLinkSheet();
+    renderAnime();
+    toast('已加入备用链接');
+  };
+
+  $('#lnkMark').onclick = () => {
+    linkTarget.state = linkTarget.state === 'dead' ? 'unknown' : 'dead';
+    renderLinkSheet();
+    renderAnime();
+    toast(linkTarget.state === 'dead' ? '已标记失效，卡片上会提示换链接' : '已恢复');
+  };
+}
+
+function checkLinkNow(){
+  const btn = $('#lnkCheck');
+  if (btn){ btn.textContent = '检测中…'; btn.disabled = true; }
+  setTimeout(() => {
+    linkTarget.checked = '刚刚检测';
+    if (linkTarget.state === 'dead'){
+      toast('仍返回 404 · 建议切到备用链接');
+    } else {
+      linkTarget.state = 'ok';
+      toast('链接可访问');
+    }
+    renderLinkSheet();
+    renderAnime();
+  }, 800);
+}
+
+/* ---------- 加入追番（从详情页） ---------- */
+let qaIndex = 0;
+let qaMode = 'create';
+let qaPick = null;
+let qaDraft = null;
+
+// 原型没有真实 BV，按视频序号造一个稳定的假号，
+// 这样「新建 → 卡片 → 再进详情点追番」能对上同一条记录。
+function fakeBvid(i){ return 'BV1' + String(i).padStart(2, '0') + '411c7mD'; }
+function bvidOfText(text){
+  const m = (text || '').match(/BV[0-9A-Za-z]{10}/);
+  return m ? m[0] : '';
+}
+function qaLink(i){ return 'https://www.bilibili.com/video/' + fakeBvid(i); }
+
+function openQuickAdd(i){
+  qaIndex = i;
+  const bvid = fakeBvid(i);
+  // 主链接或备用链接用过同一个 BV，就默认停在「更新已有」并选中它。
+  const hit = ANIME.find(a => bvidOfText(a.url) === bvid || a.alts.some(u => bvidOfText(u) === bvid));
+  qaMode = hit ? 'update' : 'create';
+  qaPick = hit ? hit.id : null;
+  qaDraft = {
+    title: VIDEOS[i] ? VIDEOS[i].t : '',
+    day: ((new Date().getDay() + 6) % 7) + 1,
+    time: '22:00',
+    ep: 1,
+    total: 0
+  };
+  renderQuickAdd();
+  openSheet('sheetQuickAdd');
+  if (qaMode === 'update') revealPick();
+}
+
+// 选中的那部番可能排在列表下面，切过去时把弹层内部滚到它（只滚 sheet-body，不动整页）
+function revealPick(){
+  const body = $('#qaBody');
+  const on = $('#qaBody .qa-pick.on');
+  if (!body || !on) return;
+  const box = body.getBoundingClientRect();
+  const row = on.getBoundingClientRect();
+  body.scrollTop += (row.top - box.top) - (body.clientHeight - row.height) / 2;
+}
+
+function renderQuickAdd(){
+  const v = VIDEOS[qaIndex] || VIDEOS[0];
+  const up = UPS[v.up];
+  const q = $('#qaBody');
+
+  const seg = '<div class="qa-seg">' +
+    [['create', '新建番剧'], ['update', '更新已有']].map(([m, label]) =>
+      '<div class="qa-seg-btn' + (qaMode === m ? ' on' : '') + '" data-mode="' + m + '">' + label + '</div>'
+    ).join('') + '</div>';
+
+  const head = '<div class="qa-sec"><div class="qa-video">' +
+    '<div class="qa-cover" style="background:linear-gradient(140deg,' + up.c + ',' + up.c2 + ')">' + initials(up.name) + '</div>' +
+    '<div style="flex:1;min-width:0">' +
+      '<div class="qa-vt">' + esc(v.t) + '</div>' +
+      '<div class="qa-vm">' + esc(up.name) + ' · 站内播放</div>' +
+      '<div class="qa-vb">' + fakeBvid(qaIndex) + '</div>' +
+    '</div>' +
+  '</div></div>';
+
+  let body;
+  if (qaMode === 'create'){
+    body = '<div class="qa-sec">' +
+      '<div class="lnk-label">排期</div>' +
+      '<div class="lnk-card">' +
+        '<input class="lnk-input" id="qaTitle" placeholder="番剧标题" value="' + esc(qaDraft.title) + '" />' +
+        '<div class="qa-row"><span>更新日</span>' +
+          '<select class="qa-select" id="qaDay">' +
+            ['周一', '周二', '周三', '周四', '周五', '周六', '周日'].map((n, k) =>
+              '<option value="' + (k + 1) + '"' + (qaDraft.day === k + 1 ? ' selected' : '') + '>' + n + '</option>').join('') +
+          '</select></div>' +
+        '<div class="qa-row"><span>更新时间</span>' +
+          '<input class="qa-select" type="time" id="qaTime" value="' + qaDraft.time + '" /></div>' +
+        '<div class="qa-row"><span>当前集数</span><div class="qa-step">' +
+          '<button data-step="-1" data-field="ep">−</button><b id="qaEp">' + qaDraft.ep + '</b>' +
+          '<button data-step="1" data-field="ep">＋</button>' +
+        '</div></div>' +
+        '<div class="qa-row"><span>总集数</span><div class="qa-step">' +
+          '<button data-step="-1" data-field="total">−</button><b id="qaTotal">' + (qaDraft.total > 0 ? qaDraft.total : '未知') + '</b>' +
+          '<button data-step="1" data-field="total">＋</button>' +
+        '</div></div>' +
+      '</div>' +
+      '<div class="lnk-foot-tip">填「这条视频是第几集」，之后每周自动 +1。总集数留 0 = 未知，一直按连载中显示。</div>' +
+    '</div>';
+  } else {
+    const rows = ANIME.slice()
+      .sort((a, b) => a.day - b.day || (a.time || '').localeCompare(b.time || ''))
+      .map(a => {
+        const same = bvidOfText(a.url) === fakeBvid(qaIndex);
+        return '<div class="qa-pick' + (qaPick === a.id ? ' on' : '') + '" data-pick="' + a.id + '">' +
+          '<div style="min-width:0;flex:1">' +
+            '<div class="t">' + esc(a.title) + '</div>' +
+            '<div class="m">周' + '一二三四五六日'[a.day - 1] + ' · ' + (a.time || '时间未定') + ' · 第 ' + displayEp(a) + ' 集' +
+              (same ? ' · <span class="same">已在用此视频</span>' : '') + '</div>' +
+          '</div>' +
+          '<div class="r"></div>' +
+        '</div>';
+      }).join('');
+
+    body = '<div class="qa-sec">' +
+      '<div class="lnk-label">把链接更新到</div>' +
+      '<div class="lnk-card">' +
+        (ANIME.length ? rows
+          : '<div style="font-size:11px;color:var(--text-3);line-height:1.7">还没有可更新的番剧，先切到「新建番剧」。</div>') +
+      '</div>' +
+      '<div class="lnk-foot-tip">只换链接，集数和更新日不动；旧地址自动进备用，换错了能切回来。</div>' +
+    '</div>';
+  }
+
+  q.innerHTML = head + body;
+  $('#qaSeg').innerHTML = seg;
+  $('#qaDesc').textContent = qaMode === 'create'
+    ? '这条视频能站内播放，直接记进追番列表。'
+    : '把这部番的主链接换成当前视频，旧地址会留作备用。';
+  $('#qaConfirm').textContent = qaMode === 'create' ? '创建' : '更新链接';
+
+  $$('#qaBody [data-mode]').forEach(b => b.onclick = () => {
+    qaMode = b.dataset.mode;
+    if (qaMode === 'update' && !qaPick) qaPick = ANIME[0] ? ANIME[0].id : null;
+    renderQuickAdd();
+    if (qaMode === 'update') revealPick();
+  });
+  $$('#qaBody [data-pick]').forEach(b => b.onclick = () => { qaPick = b.dataset.pick; renderQuickAdd(); });
+
+  const titleEl = $('#qaTitle');
+  if (titleEl) titleEl.oninput = () => { qaDraft.title = titleEl.value; };
+  const dayEl = $('#qaDay');
+  if (dayEl) dayEl.onchange = () => { qaDraft.day = Number(dayEl.value); };
+  const timeEl = $('#qaTime');
+  if (timeEl) timeEl.onchange = () => { qaDraft.time = timeEl.value || '22:00'; };
+
+  $$('#qaBody [data-step]').forEach(b => b.onclick = () => {
+    const field = b.dataset.field;
+    const delta = Number(b.dataset.step);
+    if (field === 'ep') qaDraft.ep = Math.max(0, qaDraft.ep + delta);
+    if (field === 'total') qaDraft.total = Math.max(0, qaDraft.total + delta);
+    const epEl = $('#qaEp'), totalEl = $('#qaTotal');
+    if (epEl) epEl.textContent = qaDraft.ep;
+    if (totalEl) totalEl.textContent = qaDraft.total > 0 ? qaDraft.total : '未知';
+  });
+}
+
+$('#qaConfirm').onclick = () => {
+  if (qaMode === 'create'){
+    const title = (qaDraft.title || '').trim();
+    if (!title){ toast('先填个标题'); return; }
+
+    ANIME.push({
+      id: 'a' + (ANIME.length + 1) + '-' + Date.now(),
+      title: title,
+      day: qaDraft.day,
+      ep: Math.max(qaDraft.ep, 0),
+      total: Math.max(qaDraft.total, 0),
+      epWeek: isoOf(mondayOf(new Date())),
+      time: qaDraft.time || '22:00',
+      site: '哔哩哔哩',
+      glyph: title.slice(0, 1),
+      c1: '#33263A', c2: '#6B4A72',
+      url: qaLink(qaIndex),
+      state: 'ok',
+      checked: '刚刚',
+      alts: []
+    });
+    animeDay = qaDraft.day;
+    renderAnime();
+    closeSheets();
+    toast('已加入追番：' + title);
+    return;
+  }
+
+  const it = ANIME.find(a => a.id === qaPick);
+  if (!it){ toast('先选一部番'); return; }
+
+  const url = qaLink(qaIndex);
+  if (it.url === url){ toast('「' + it.title + '」已经在用这条链接'); closeSheets(); return; }
+  if (it.url) it.alts.unshift(it.url);
+  it.alts = [...new Set(it.alts)].filter(u => u !== url);
+  it.url = url;
+  it.site = '哔哩哔哩';
+  it.state = 'ok';
+  it.checked = '刚刚';
+  renderAnime();
+  closeSheets();
+  toast('「' + it.title + '」的链接已更新');
+};
+
+$('#btnShowFinished').onclick = () => {
+  animeShowFinished = !animeShowFinished;
+  renderAnime();
+  toast(animeShowFinished ? '显示已完结' : '隐藏已完结');
+};
+$('#btnAnimeAdd').onclick = () => toast('添加番剧：贴播放页链接可自动抓标题与封面（App 已实现）');
+$('#btnAnimeManage').onclick = () => toast('管理页：连载 / 已完结分组 · 批量检测 · 备份导入导出（App 已实现）');
+
 /* ================= 视图切换 ================= */
 function showView(name){
   state.view = name;
   $('#viewFeed').classList.toggle('hidden', name !== 'feed');
+  $('#viewAnime').classList.toggle('hidden', name !== 'anime');
   $('#viewSearch').classList.toggle('hidden', name !== 'search');
   $('#viewProfile').classList.toggle('hidden', name !== 'profile');
   $('#viewDetail').classList.toggle('hidden', name !== 'detail');
   if (name === 'feed') renderFeed();
+  if (name === 'anime') renderAnime();
   if (name === 'detail') $('#detailScroll').scrollTop = 0;
 }
 
@@ -1340,6 +2103,7 @@ $('#btnFakeLogin').onclick = () => {
 $('#btnBack').onclick = () => showView('feed');
 $('#btnMore').onclick = () => toast('不感兴趣 · 屏蔽该 UP · 稍后看');
 $('#btnOpenBili').onclick = () => toast('将调起 B 站 App 打开该视频');
+$('#btnTrack').onclick = () => openQuickAdd(detailIndex);
 $('#btnLike').onclick = () => toast('已点赞（需 bili_jct 签名，MVP 暂不做写操作）');
 
 $$('.tab').forEach(t => t.onclick = () => showView(t.dataset.tab));
@@ -1360,6 +2124,16 @@ $$('[data-new]').forEach(b => b.onclick = () => {
   toast(newWindow === 'today' ? 'NEW = 今天 0 点后发布' : 'NEW = 近 ' + newWindow + ' 小时发布');
 });
 
+$('#jumpAnime').onclick = () => showView('anime');
+$('#jumpTrack').onclick = () => { openDetail(0); openQuickAdd(0); };
+$('#toggleAuto').onclick = () => {
+  animeAuto = !animeAuto;
+  $('#toggleAuto').classList.toggle('active', animeAuto);
+  $('#toggleAuto').textContent = '自动 +1：' + (animeAuto ? '开' : '关');
+  renderAnime();
+  toast(animeAuto ? '已开启：每过一整周自动 +1 集' : '已关闭：只认手填的集数');
+};
+
 let toastTimer = null;
 function toast(msg){
   const t = $('#toast');
@@ -1370,8 +2144,32 @@ function toast(msg){
 }
 
 /* ================= 启动 ================= */
+$('#protoKicker').textContent = 'Prototype · ' + PROTO_VERSION;
+$('#verNow').textContent = '当前 ' + PROTO_VERSION;
+document.title = 'FavouriteBilibili · 原型 ' + PROTO_VERSION;
+
 renderMe();
 renderFeed();
+renderAnime();
+
+// 直接用 index.html#anime / #link / #track 打开对应演示，方便分享某一张界面
+if (location.hash === '#anime') showView('anime');
+if (location.hash === '#link'){
+  showView('anime');
+  openLinkSheet(ANIME.find(a => a.id === 'a2'));
+}
+if (location.hash === '#track'){
+  openDetail(0);
+  openQuickAdd(0);
+}
+if (location.hash === '#track-update'){
+  openDetail(0);
+  openQuickAdd(0);
+  qaMode = 'update';
+  qaPick = ANIME[0].id;
+  renderQuickAdd();
+  revealPick();
+}
 </script>
 </body>
 </html>

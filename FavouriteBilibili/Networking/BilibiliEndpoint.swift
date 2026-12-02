@@ -2,13 +2,15 @@ import Foundation
 
 /// 仅覆盖 B 站网页端公开接口（无需签名、无需 App 私有 key）。
 ///
+/// 搜索接口除外：`/x/web-interface/search/type` 必须带 WBI 签名，
+/// 因此放在 `FollowFeedService.searchVideos` 里，不在这里。
+///
 /// 合规红线：不包含任何付费课程 / 大会员专属内容的解密或解析端点，
 /// 也不包含任何绕过鉴权的接口。登录态仅用于访问"用户本就有权访问"的内容。
 enum BilibiliEndpoint {
     case recommendedFeed(page: Int)
     case videoDetail(bvid: String)
     case relatedVideos(bvid: String)
-    case search(keyword: String, page: Int)
     case nav
 
     static let apiHost = "https://api.bilibili.com"
@@ -30,8 +32,6 @@ enum BilibiliEndpoint {
             return "/x/web-interface/view"
         case .relatedVideos:
             return "/x/web-interface/archive/related"
-        case .search:
-            return "/x/web-interface/search/type"
         case .nav:
             return "/x/web-interface/nav"
         }
@@ -50,12 +50,6 @@ enum BilibiliEndpoint {
             ]
         case .videoDetail(let bvid), .relatedVideos(let bvid):
             return [URLQueryItem(name: "bvid", value: bvid)]
-        case .search(let keyword, let page):
-            return [
-                URLQueryItem(name: "search_type", value: "video"),
-                URLQueryItem(name: "keyword", value: keyword),
-                URLQueryItem(name: "page", value: String(page))
-            ]
         case .nav:
             return []
         }

@@ -21,6 +21,7 @@ actor FollowFeedService {
     private let minRequestInterval: TimeInterval = 0.4
     private let mixinTTL: TimeInterval = 6 * 3600
     private let maxCachedUps = 60
+    private let searchPageSize = 20
 
     // MARK: - 状态
 
@@ -231,6 +232,52 @@ actor FollowFeedService {
         do {
             let payload: SpaceSearchPayload = try await get(url, as: SpaceSearchPayload.self)
             return payload.list?.vlist ?? []
+        } catch {
+            if isRiskControl(error) { return nil }
+            throw error
+        }
+    }
+
+    // MARK: - 全站搜索
+
+    /// 搜索视频，返回已剥掉 `<em>` 高亮标签的卡片数据。
+    ///
+    /// 为什么放在这里而不是 `APIClient`：
+    /// `/x/web-interface/search/type` 从 2023 年起**必须带 WBI 签名**（`wts` + `w_rid`），
+    /// 未签名的请求会被风控直接返回 **HTTP 412**（表现就是「搜索报网络请求失败（HTTP 412）」，
+    /// 多点几次偶尔能过，因为风控放行带随机性）。所以搜索必须复用与 space 投稿同一套 mixinKey。
+    func searchVideos(keyword: String, page: Int = 1) async throws -> [VideoSummary] {
+        let trimmed = keyword.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return [] }
+
+        let key = try await ensureMixin()
+        let base: [String: String] = [
+            "search_type": "video",
+            "keyword": trimmed,
+            "page": String(page),
+            "page_size": String(searchPageSize)
+        ]
+
+        var items = try await searchPage(params: base, mixin: key)
+        if items == nil {
+            // 被风控拦了一次：补上 dm 指纹参数再试一次。
+            items = try await searchPage(params: base.merging(Self.dmParams) { _, new in new }, mixin: key)
+        }
+
+        guard let items else { throw FeedError.blocked }
+        return items.compactMap { $0.summary }
+    }
+
+    /// 带签名请求搜索；失败返回 nil，交给外层决定是否补 dm 参数重试。
+    private func searchPage(params: [String: String], mixin: String) async throws -> [SearchVideoItem]? {
+        let query = WBI.signedQuery(params, mixin: mixin)
+        guard let target = URL(string: BilibiliEndpoint.apiHost + "/x/web-interface/search/type?" + query) else {
+            throw APIError.invalidURL
+        }
+
+        do {
+            let payload: SearchPayload = try await get(target, as: SearchPayload.self)
+            return payload.result ?? []
         } catch {
             if isRiskControl(error) { return nil }
             throw error

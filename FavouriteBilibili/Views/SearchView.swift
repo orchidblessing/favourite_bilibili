@@ -65,8 +65,8 @@ struct SearchView: View {
 
         phase = .loading
         do {
-            let payload = try await APIClient.shared.fetch(.search(keyword: query, page: 1), as: SearchPayload.self)
-            results = (payload.result ?? []).compactMap { $0.summary }
+            // 搜索接口需要 WBI 签名，统一走 FollowFeedService 的签名链路（见 searchVideos 注释）。
+            results = try await FollowFeedService.shared.searchVideos(keyword: query)
             phase = .loaded
         } catch {
             SafeLog.error(error)

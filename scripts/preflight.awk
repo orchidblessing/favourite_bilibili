@@ -268,7 +268,7 @@ BEGIN {
   }
 
   if (ERR == 0 && BAD == 0) {
-    printf "preflight: %d 个文件通过（作用域检查 + 括号配平）\n", nf
+    printf "preflight: 作用域与配平通过（%d 个文件）\n", nf
     exit 0
   }
   if (ERR > 0) printf "preflight: 命中 %d 处作用域错误\n", ERR

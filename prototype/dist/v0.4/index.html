@@ -1,0 +1,2176 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>FavouriteBilibili · 原型 v0.4</title>
+<style>
+  :root{
+    --bg:#0A0B0E;
+    --panel:#121318;
+    --panel-2:#191B21;
+    --line:rgba(255,255,255,.08);
+    --text:#F3F4F6;
+    --text-2:#9AA0AC;
+    --text-3:#666C78;
+    --pink:#FB7299;
+    --pink-soft:rgba(251,114,153,.14);
+    --blue:#4CC3FF;
+    --r-card:12px;
+  }
+  *{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
+  html,body{margin:0;padding:0}
+  body{
+    background:
+      radial-gradient(900px 520px at 12% -8%, rgba(251,114,153,.13), transparent 60%),
+      radial-gradient(780px 500px at 92% 108%, rgba(76,195,255,.08), transparent 62%),
+      var(--bg);
+    color:var(--text);
+    font-family:-apple-system,BlinkMacSystemFont,"SF Pro Text","PingFang SC","Hiragino Sans GB","Microsoft YaHei",sans-serif;
+    min-height:100vh;
+    display:flex;align-items:flex-start;justify-content:center;gap:56px;
+    padding:44px 32px 56px;
+  }
+
+  /* ---------------- 手机外框 ---------------- */
+  .device-wrap{position:sticky;top:44px;flex:0 0 auto}
+  .device{
+    width:414px;height:868px;border-radius:56px;padding:12px;
+    background:linear-gradient(160deg,#2A2C33,#101115 40%,#23252B);
+    box-shadow:0 40px 90px -20px rgba(0,0,0,.85),0 0 0 1px rgba(255,255,255,.06) inset,0 0 0 1px #000;
+    position:relative;
+  }
+  .device::after{content:"";position:absolute;inset:6px;border-radius:50px;border:1px solid rgba(255,255,255,.05);pointer-events:none}
+  .screen{
+    position:relative;width:390px;height:844px;border-radius:46px;overflow:hidden;
+    background:#0B0C10;display:flex;flex-direction:column;
+  }
+  .notch{
+    position:absolute;top:10px;left:50%;transform:translateX(-50%);
+    width:118px;height:30px;border-radius:16px;background:#000;z-index:60;
+  }
+  /* 状态栏 */
+  .statusbar{
+    height:44px;flex:0 0 44px;display:flex;align-items:center;justify-content:space-between;
+    padding:0 26px;font-size:13px;font-weight:600;letter-spacing:.2px;color:#fff;z-index:55;
+    position:relative;
+  }
+  .statusbar .right{display:flex;align-items:center;gap:5px}
+  .bat{width:22px;height:11px;border:1px solid rgba(255,255,255,.55);border-radius:3px;position:relative;display:inline-block}
+  .bat::before{content:"";position:absolute;inset:1.5px;width:12px;border-radius:1.5px;background:#fff}
+  .bat::after{content:"";position:absolute;right:-3.5px;top:3px;width:2px;height:4px;border-radius:0 1px 1px 0;background:rgba(255,255,255,.55)}
+  .sig{display:flex;align-items:flex-end;gap:2px;height:9px}
+  .sig i{display:block;width:2.5px;background:#fff;border-radius:1px}
+  .sig i:nth-child(1){height:3px}.sig i:nth-child(2){height:5px}.sig i:nth-child(3){height:7px}.sig i:nth-child(4){height:9px}
+  .wifi{width:13px;height:10px;position:relative}
+  .wifi::before,.wifi::after{content:"";position:absolute;left:0;right:0;border:1.6px solid #fff;border-color:#fff transparent transparent transparent;border-radius:50%}
+  .wifi::before{top:0;height:9px;transform:scaleX(.85)}
+  .wifi::after{top:4px;height:5px;transform:scaleX(.5)}
+  .homebar{position:absolute;bottom:7px;left:50%;transform:translateX(-50%);width:134px;height:5px;border-radius:3px;background:rgba(255,255,255,.75);z-index:70;pointer-events:none}
+
+  /* ---------------- 通用视图 ---------------- */
+  .view{position:absolute;inset:0;display:flex;flex-direction:column;background:#0B0C10;
+    transform:translateY(0);opacity:1;transition:transform .34s cubic-bezier(.22,.9,.24,1),opacity .24s ease}
+  .view.hidden{opacity:0;pointer-events:none;transform:translateY(18px)}
+  .view.behind{transform:translateY(-14px) scale(.985);opacity:0;pointer-events:none}
+
+  .scroll{flex:1;overflow-y:auto;overscroll-behavior:contain;scrollbar-width:none}
+  .scroll::-webkit-scrollbar{display:none}
+
+  /* ---------------- 首页头部 ---------------- */
+  .topbar{
+    padding:2px 16px 10px;display:flex;align-items:center;justify-content:space-between;gap:10px;
+    background:linear-gradient(#0B0C10 55%, rgba(11,12,16,0));
+  }
+  .brandline{display:flex;align-items:center;gap:8px}
+  .brand-dot{width:22px;height:22px;border-radius:7px;background:linear-gradient(145deg,var(--pink),#FF9DB8);
+    display:grid;place-items:center;font-size:12px;font-weight:800;color:#2A0A13}
+  .topbar h1{font-size:21px;margin:0;font-weight:700;letter-spacing:.2px}
+  .topbar .sub{font-size:11px;color:var(--text-3);margin-top:2px}
+
+  /* 当前账号 */
+  .me{display:flex;align-items:center;gap:9px;cursor:pointer;padding:3px 10px 3px 3px;
+    border-radius:22px;transition:.16s;max-width:230px}
+  .me:hover{background:rgba(255,255,255,.05)}
+  .me:active{transform:scale(.98)}
+  .me-ava{
+    width:36px;height:36px;border-radius:50%;flex:0 0 36px;display:grid;place-items:center;
+    font-size:14px;font-weight:800;color:#2A0A13;
+    background:linear-gradient(145deg,#FB7299,#FFC9D8);
+    box-shadow:0 0 0 1px rgba(255,255,255,.16), 0 2px 10px rgba(251,114,153,.3);
+  }
+  .me.guest .me-ava{background:rgba(255,255,255,.09);color:var(--text-2);box-shadow:0 0 0 1px rgba(255,255,255,.1)}
+  .me-name{font-size:14.5px;font-weight:700;display:flex;align-items:center;gap:6px;
+    white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  .me-name .lv{font-size:9px;font-weight:800;color:#FFD37A;border:1px solid rgba(255,211,122,.4);
+    border-radius:4px;padding:1px 3.5px;flex:0 0 auto}
+  .me-caret{font-size:9px;color:var(--text-3);margin-left:1px}
+  .icon-btn{
+    width:34px;height:34px;border-radius:50%;border:1px solid var(--line);background:rgba(255,255,255,.04);
+    color:var(--text-2);display:grid;place-items:center;cursor:pointer;transition:.18s;font-size:15px;
+  }
+  .icon-btn:hover{background:rgba(255,255,255,.09);color:#fff;transform:translateY(-1px)}
+  .icon-btn:active{transform:scale(.94)}
+
+  /* 分组 chips */
+  .chips{display:flex;gap:8px;overflow-x:auto;padding:2px 16px 12px;scrollbar-width:none}
+  .chips::-webkit-scrollbar{display:none}
+  .chip{
+    flex:0 0 auto;padding:7px 13px;border-radius:20px;font-size:12.5px;font-weight:600;cursor:pointer;
+    background:rgba(255,255,255,.05);color:var(--text-2);border:1px solid transparent;transition:.18s;white-space:nowrap;
+    display:flex;align-items:center;gap:6px;
+  }
+  .chip:hover{color:#fff;background:rgba(255,255,255,.09)}
+  .chip .n{font-size:10.5px;opacity:.65;font-weight:500}
+  .chip.active{background:var(--pink-soft);color:#FFB3C7;border-color:rgba(251,114,153,.35)}
+
+  /* 统计行 */
+  .meta-line{padding:0 16px 10px;font-size:11px;color:var(--text-3);display:flex;align-items:center;gap:6px}
+  .meta-line b{color:var(--text-2);font-weight:600}
+  .live-dot{width:5px;height:5px;border-radius:50%;background:#4ADE80;box-shadow:0 0 8px #4ADE80}
+
+  /* ---------------- 瀑布流 ---------------- */
+  .waterfall{display:flex;gap:10px;padding:0 12px 104px}
+  .col{flex:1;display:flex;flex-direction:column;gap:10px;min-width:0}
+
+  .card{
+    border-radius:var(--r-card);overflow:hidden;background:var(--panel);border:1px solid rgba(255,255,255,.05);
+    cursor:pointer;transition:transform .2s,box-shadow .2s,border-color .2s;position:relative;
+  }
+  .card:hover{transform:translateY(-3px);box-shadow:0 18px 34px -14px rgba(0,0,0,.9);border-color:rgba(255,255,255,.12)}
+  .card:active{transform:scale(.985)}
+  .cover{position:relative;width:100%;overflow:hidden;background:#1B1D24}
+  .cover .art{position:absolute;inset:0}
+  .cover .blob{position:absolute;border-radius:50%;filter:blur(2px);opacity:.55}
+  .cover .tex{position:absolute;inset:0;
+    background-image:repeating-linear-gradient(52deg,rgba(255,255,255,.045) 0 1px,transparent 1px 9px);
+    mix-blend-mode:overlay}
+  .cover .glyph{
+    position:absolute;left:12px;top:10px;font-size:10px;font-weight:700;letter-spacing:.6px;
+    color:rgba(255,255,255,.92);text-transform:uppercase;background:rgba(0,0,0,.28);
+    padding:3px 7px;border-radius:6px;backdrop-filter:blur(6px);
+  }
+  .cover .play{
+    position:absolute;inset:0;display:grid;place-items:center;opacity:0;transition:.22s;
+    background:linear-gradient(0deg,rgba(0,0,0,.4),rgba(0,0,0,.05));
+  }
+  .card:hover .cover .play{opacity:1}
+  .cover .play span{
+    width:40px;height:40px;border-radius:50%;background:rgba(255,255,255,.92);color:#14151A;
+    display:grid;place-items:center;font-size:14px;padding-left:2px;box-shadow:0 6px 18px rgba(0,0,0,.4)
+  }
+  .dur{
+    position:absolute;right:7px;bottom:7px;font-size:10.5px;font-weight:600;color:#fff;
+    background:rgba(0,0,0,.62);padding:2px 5px;border-radius:4px;letter-spacing:.3px;backdrop-filter:blur(4px)
+  }
+  .badge-new{
+    position:absolute;left:7px;bottom:7px;font-size:9.5px;font-weight:700;color:#2A0A13;
+    background:linear-gradient(120deg,#FFC9D8,#FB7299);padding:2px 6px;border-radius:4px;
+  }
+  .card-body{padding:8px 9px 9px}
+  .card-title{
+    font-size:12.8px;line-height:1.42;font-weight:600;color:#EDEEF2;
+    display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;letter-spacing:.1px;
+  }
+  .card-foot{display:flex;align-items:center;gap:5px;margin-top:7px;min-width:0}
+  .ava{
+    width:16px;height:16px;border-radius:50%;flex:0 0 16px;display:grid;place-items:center;
+    font-size:8.5px;font-weight:800;color:#0B0C10;overflow:hidden;
+  }
+  .up-name{font-size:10.8px;color:var(--text-3);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;flex:1}
+  .views{font-size:10.5px;color:var(--text-3);display:flex;align-items:center;gap:2px;flex:0 0 auto}
+
+  /* 骨架 */
+  .sk{border-radius:var(--r-card);background:var(--panel);overflow:hidden;border:1px solid rgba(255,255,255,.04)}
+  .sk .s1{width:100%;background:linear-gradient(100deg,#1A1C22 30%,#24272F 50%,#1A1C22 70%);background-size:220% 100%;animation:sh 1.3s infinite}
+  .sk .s2{height:11px;margin:9px 9px 0;border-radius:4px;background:linear-gradient(100deg,#1A1C22 30%,#24272F 50%,#1A1C22 70%);background-size:220% 100%;animation:sh 1.3s infinite}
+  .sk .s3{height:11px;width:56%;margin:6px 9px 11px;border-radius:4px;background:linear-gradient(100deg,#1A1C22 30%,#24272F 50%,#1A1C22 70%);background-size:220% 100%;animation:sh 1.3s infinite}
+  @keyframes sh{0%{background-position:120% 0}100%{background-position:-40% 0}}
+
+  /* 空态 */
+  .empty{padding:64px 34px;text-align:center;display:flex;flex-direction:column;align-items:center;gap:10px}
+  .empty .ic{
+    width:62px;height:62px;border-radius:20px;display:grid;place-items:center;font-size:26px;
+    background:rgba(251,114,153,.1);border:1px solid rgba(251,114,153,.22);margin-bottom:4px;
+  }
+  .empty h3{margin:0;font-size:15px}
+  .empty p{margin:0;font-size:12px;color:var(--text-3);line-height:1.7;max-width:250px}
+  .btn{
+    border:none;border-radius:12px;padding:11px 20px;font-size:13px;font-weight:700;cursor:pointer;
+    background:linear-gradient(135deg,#FB7299,#FF8FB0);color:#2A0A13;transition:.18s;font-family:inherit;
+  }
+  .btn:hover{filter:brightness(1.06);transform:translateY(-1px)}
+  .btn:active{transform:scale(.97)}
+  .btn.ghost{background:rgba(255,255,255,.06);color:var(--text);border:1px solid var(--line)}
+  .btn.wide{width:100%}
+
+  /* ---------------- 底部 Tab ---------------- */
+  .tabbar{
+    position:absolute;left:0;right:0;bottom:0;height:64px;display:flex;align-items:center;
+    padding:0 8px 12px;background:rgba(11,12,16,.92);backdrop-filter:blur(20px);
+    border-top:1px solid rgba(255,255,255,.06);z-index:40;
+  }
+  .tab{
+    flex:1;display:flex;flex-direction:column;align-items:center;gap:3px;padding-top:6px;
+    color:var(--text-3);cursor:pointer;transition:.16s;font-size:10.5px;font-weight:600;
+  }
+  .tab svg{width:21px;height:21px;stroke:currentColor;fill:none;stroke-width:1.7;stroke-linecap:round;stroke-linejoin:round}
+  .tab:hover{color:var(--text-2)}
+  .tab.active{color:var(--pink)}
+  .tab.active svg{stroke:var(--pink)}
+
+  /* ---------------- 详情页 ---------------- */
+  .detail-head{
+    position:absolute;top:44px;left:0;right:0;z-index:30;display:flex;align-items:center;justify-content:space-between;
+    padding:8px 12px;
+  }
+  .d-btn{
+    width:32px;height:32px;border-radius:50%;display:grid;place-items:center;cursor:pointer;
+    background:rgba(0,0,0,.45);backdrop-filter:blur(10px);color:#fff;border:1px solid rgba(255,255,255,.12);font-size:15px;
+  }
+  .hero{position:relative;height:218px;flex:0 0 218px;overflow:hidden}
+  .hero .scrim{position:absolute;inset:0;background:linear-gradient(180deg,rgba(11,12,16,.35) 0%,rgba(11,12,16,0) 34%,rgba(11,12,16,.96) 100%)}
+  .d-body{padding:0 16px 96px;margin-top:-26px;position:relative;z-index:5}
+  .d-title{font-size:17.5px;font-weight:700;line-height:1.42;margin:0 0 8px;letter-spacing:.1px}
+  .d-meta{font-size:11.5px;color:var(--text-3);display:flex;gap:10px;flex-wrap:wrap;align-items:center}
+  .dot-sep{width:3px;height:3px;border-radius:50%;background:var(--text-3);opacity:.6}
+  .up-row{display:flex;align-items:center;gap:10px;margin:18px 0 14px}
+  .up-ava{width:36px;height:36px;border-radius:50%;display:grid;place-items:center;font-weight:800;font-size:14px;color:#0B0C10}
+  .up-info{flex:1;min-width:0}
+  .up-info .n{font-size:13px;font-weight:700}
+  .up-info .f{font-size:10.5px;color:var(--text-3);margin-top:2px}
+  .follow{
+    padding:6px 14px;border-radius:16px;font-size:11.5px;font-weight:700;cursor:pointer;
+    background:var(--pink);color:#2A0A13;border:none;font-family:inherit;
+  }
+  .follow.done{background:rgba(255,255,255,.08);color:var(--text-2);border:1px solid var(--line)}
+  .player{
+    height:196px;border-radius:14px;overflow:hidden;position:relative;border:1px solid rgba(255,255,255,.08);
+    display:grid;place-items:center;margin:4px 0 18px;background:#0F1015;
+  }
+  .player .pin{
+    width:52px;height:52px;border-radius:50%;background:rgba(255,255,255,.92);color:#111;
+    display:grid;place-items:center;font-size:17px;padding-left:3px;box-shadow:0 10px 26px rgba(0,0,0,.5);
+  }
+  .player .hook{position:absolute;bottom:10px;left:12px;right:12px;display:flex;justify-content:space-between;
+    font-size:10px;color:rgba(255,255,255,.55)}
+  .blocks{display:flex;flex-direction:column;gap:10px;margin-bottom:18px}
+  .info-card{background:var(--panel);border:1px solid rgba(255,255,255,.05);border-radius:12px;padding:12px 13px}
+  .info-card .k{font-size:10.5px;color:var(--text-3);letter-spacing:.5px;margin-bottom:6px;font-weight:600}
+  .info-card .v{font-size:12.2px;line-height:1.75;color:#C9CDD6}
+  .sec-title{font-size:13px;font-weight:700;margin:6px 0 10px;display:flex;align-items:center;gap:7px}
+  .sec-title::before{content:"";width:3px;height:12px;border-radius:2px;background:var(--pink)}
+  .rel{display:flex;gap:10px;margin-bottom:11px;cursor:pointer}
+  .rel .thumb{width:104px;height:62px;border-radius:8px;flex:0 0 104px;position:relative;overflow:hidden}
+  .rel .t{font-size:12px;line-height:1.45;font-weight:600;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
+  .rel .m{font-size:10.5px;color:var(--text-3);margin-top:4px}
+  .dbottom{
+    position:absolute;left:0;right:0;bottom:0;padding:12px 16px 26px;display:flex;gap:10px;
+    background:linear-gradient(rgba(11,12,16,0),#0B0C10 38%);z-index:35;
+  }
+
+  /* ---------------- 我的 ---------------- */
+  .profile-top{padding:6px 16px 18px}
+  .p-card{
+    border-radius:18px;padding:16px;display:flex;align-items:center;gap:13px;cursor:pointer;
+    background:linear-gradient(140deg,rgba(251,114,153,.16),rgba(76,195,255,.08) 70%,rgba(255,255,255,.02));
+    border:1px solid rgba(255,255,255,.09);transition:.2s;
+  }
+  .p-card:hover{border-color:rgba(251,114,153,.4)}
+  .p-ava{width:52px;height:52px;border-radius:50%;display:grid;place-items:center;font-size:19px;font-weight:800;color:#2A0A13;flex:0 0 52px}
+  .p-name{font-size:15.5px;font-weight:700;display:flex;align-items:center;gap:6px}
+  .lv{font-size:9.5px;font-weight:800;color:#FFD37A;border:1px solid rgba(255,211,122,.4);border-radius:4px;padding:1px 4px}
+  .p-sub{font-size:11px;color:var(--text-3);margin-top:4px}
+  .stats{display:flex;margin:14px 0 10px;background:var(--panel);border:1px solid rgba(255,255,255,.05);border-radius:14px;padding:12px 0}
+  .stat{flex:1;text-align:center;position:relative}
+  .stat + .stat::before{content:"";position:absolute;left:0;top:5px;bottom:5px;width:1px;background:rgba(255,255,255,.06)}
+  .stat .n{font-size:15px;font-weight:700}
+  .stat .l{font-size:10px;color:var(--text-3);margin-top:3px}
+  .list{background:var(--panel);border:1px solid rgba(255,255,255,.05);border-radius:14px;overflow:hidden;margin-bottom:12px}
+  .row{display:flex;align-items:center;gap:11px;padding:13px 14px;cursor:pointer;transition:.15s;position:relative}
+  .row + .row::before{content:"";position:absolute;top:0;left:44px;right:0;height:1px;background:rgba(255,255,255,.05)}
+  .row:hover{background:rgba(255,255,255,.03)}
+  .row .ico{width:24px;height:24px;border-radius:8px;display:grid;place-items:center;font-size:12px;
+    background:rgba(255,255,255,.06);flex:0 0 24px}
+  .row .lbl{flex:1;font-size:12.8px;font-weight:500}
+  .row .val{font-size:11px;color:var(--text-3)}
+  .row .arrow{color:var(--text-3);font-size:12px}
+  .logout{width:100%;text-align:center;padding:13px;border-radius:14px;background:rgba(255,255,255,.04);
+    border:1px solid var(--line);color:#FF7A8A;font-size:12.8px;font-weight:600;cursor:pointer;font-family:inherit;transition:.18s}
+  .logout:hover{background:rgba(255,122,138,.1)}
+  .logout.primary-login{
+    color:#2A0A13;background:linear-gradient(135deg,#FB7299,#FF8FB0);border-color:transparent;font-weight:700;
+  }
+  .logout.primary-login:hover{filter:brightness(1.06);background:linear-gradient(135deg,#FB7299,#FF8FB0)}
+
+  /* ---------------- 搜索 ---------------- */
+  .searchbar{display:flex;align-items:center;gap:9px;margin:4px 16px 16px;padding:10px 13px;border-radius:12px;
+    background:rgba(255,255,255,.06);border:1px solid rgba(255,255,255,.07)}
+  .searchbar input{flex:1;background:none;border:none;outline:none;color:var(--text);font-size:13px;font-family:inherit}
+  .searchbar input::placeholder{color:var(--text-3)}
+  .hot{display:flex;flex-wrap:wrap;gap:8px;padding:0 16px}
+  .hot span{padding:7px 12px;border-radius:9px;font-size:12px;background:rgba(255,255,255,.05);
+    border:1px solid rgba(255,255,255,.06);color:var(--text-2);cursor:pointer;transition:.16s}
+  .hot span:hover{color:#fff;background:rgba(255,255,255,.1)}
+  .hint{padding:26px 16px 0;font-size:11px;color:var(--text-3);line-height:1.8}
+
+  /* ---------------- 弹层 ---------------- */
+  .mask{
+    position:absolute;inset:0;background:rgba(0,0,0,.6);backdrop-filter:blur(3px);z-index:80;
+    opacity:0;pointer-events:none;transition:.25s;
+  }
+  .mask.on{opacity:1;pointer-events:auto}
+  .sheet{
+    position:absolute;left:0;right:0;bottom:0;z-index:90;background:#15161B;
+    border-radius:22px 22px 0 0;padding:8px 0 26px;transform:translateY(104%);
+    transition:transform .34s cubic-bezier(.22,.9,.24,1);border-top:1px solid rgba(255,255,255,.1);
+    max-height:76%;display:flex;flex-direction:column;
+  }
+  .sheet.on{transform:translateY(0)}
+  .grab{width:36px;height:4px;border-radius:2px;background:rgba(255,255,255,.18);margin:6px auto 12px}
+  .sheet h3{margin:0 18px 4px;font-size:14.5px}
+  .sheet .desc{margin:4px 18px 12px;font-size:11px;color:var(--text-3);line-height:1.7}
+  .sheet-body{overflow-y:auto;padding:0 12px 8px;scrollbar-width:none}
+  .sheet-body::-webkit-scrollbar{display:none}
+  .opt{display:flex;align-items:center;gap:11px;padding:12px;border-radius:12px;cursor:pointer;transition:.15s}
+  .opt:hover{background:rgba(255,255,255,.04)}
+  .cbox{
+    width:19px;height:19px;border-radius:6px;border:1.6px solid rgba(255,255,255,.22);flex:0 0 19px;
+    display:grid;place-items:center;font-size:11px;color:transparent;transition:.15s;
+  }
+  .opt.on .cbox{background:var(--pink);border-color:var(--pink);color:#2A0A13;font-weight:800}
+  .opt .txt{flex:1;font-size:13px;font-weight:500}
+  .opt .cnt{font-size:10.5px;color:var(--text-3)}
+  .sheet-foot{padding:12px 16px 4px;display:flex;gap:10px}
+
+  /* 分组排序 */
+  .sortlist{display:flex;flex-direction:column;gap:6px;padding-bottom:4px}
+  .srow{
+    display:flex;align-items:center;gap:9px;padding:10px 11px;border-radius:11px;cursor:grab;
+    background:rgba(255,255,255,.04);border:1px solid rgba(255,255,255,.06);transition:.15s;
+  }
+  .srow:hover{background:rgba(255,255,255,.07)}
+  .srow.dragging{opacity:.35;cursor:grabbing}
+  .srow.over{border-color:rgba(251,114,153,.65);background:rgba(251,114,153,.1)}
+  .srow .hd{color:var(--text-3);font-size:13px;letter-spacing:-1.5px;user-select:none}
+  .srow .idx{width:16px;text-align:center;font-size:10.5px;font-weight:800;color:var(--text-3)}
+  .srow .nm{flex:1;font-size:12.6px;font-weight:600;display:flex;align-items:center;gap:7px;min-width:0}
+  .srow .nm .def{font-size:9px;font-weight:800;color:#2A0A13;background:linear-gradient(120deg,#FFC9D8,#FB7299);
+    padding:2px 5px;border-radius:4px;white-space:nowrap}
+  .srow .cnt{font-size:10.5px;color:var(--text-3);flex:0 0 auto}
+  .srow .mv{display:flex;gap:3px}
+  .srow .mv button{
+    width:23px;height:23px;border-radius:6px;border:none;background:rgba(255,255,255,.07);
+    color:var(--text-2);font-size:11px;cursor:pointer;font-family:inherit;transition:.15s;
+  }
+  .srow .mv button:hover:not(:disabled){background:rgba(255,255,255,.16);color:#fff}
+  .srow .mv button:disabled{opacity:.25;cursor:not-allowed}
+  .chip .def{
+    font-size:8.5px;font-weight:800;color:#2A0A13;background:linear-gradient(120deg,#FFC9D8,#FB7299);
+    padding:1px 4px;border-radius:4px;letter-spacing:0;
+  }
+  .chip.sortchip{color:var(--text-3);border:1px dashed rgba(255,255,255,.16);background:transparent}
+  .chip.sortchip:hover{color:#fff;border-color:rgba(255,255,255,.3)}
+
+  /* 账号 sheet */
+  .acc-head{display:flex;align-items:center;gap:12px;padding:2px 18px 12px}
+  .acc-ava{
+    width:48px;height:48px;border-radius:50%;flex:0 0 48px;display:grid;place-items:center;
+    font-size:18px;font-weight:800;color:#2A0A13;background:linear-gradient(145deg,#FB7299,#FFC9D8);
+    box-shadow:0 0 0 1px rgba(255,255,255,.14),0 4px 16px rgba(251,114,153,.28);
+  }
+  .acc-name{font-size:15.5px;font-weight:700;display:flex;align-items:center;gap:6px}
+  .acc-name .lv{font-size:9px;font-weight:800;color:#FFD37A;border:1px solid rgba(255,211,122,.4);border-radius:4px;padding:1px 4px}
+  .acc-sub{font-size:11px;color:var(--text-3);margin-top:4px}
+  .opt .ico2{
+    width:26px;height:26px;border-radius:8px;flex:0 0 26px;display:grid;place-items:center;
+    background:rgba(255,255,255,.06);font-size:13px;color:var(--text-2);
+  }
+
+  /* 账号列表 */
+  .acc-pill{
+    font-size:10.5px;font-weight:700;color:#FFC9D8;background:rgba(251,114,153,.16);
+    border:1px solid rgba(251,114,153,.32);border-radius:14px;padding:5px 10px;white-space:nowrap;
+  }
+  .arow{
+    display:flex;align-items:center;gap:10px;padding:10px 11px;border-radius:12px;
+    background:rgba(255,255,255,.04);border:1px solid rgba(255,255,255,.06);cursor:pointer;transition:.15s;
+  }
+  .arow:hover{background:rgba(255,255,255,.07)}
+  .arow.on{border-color:rgba(251,114,153,.45);background:rgba(251,114,153,.08);cursor:default}
+  .a-ava{
+    width:34px;height:34px;border-radius:50%;flex:0 0 34px;display:grid;place-items:center;
+    font-size:13px;font-weight:800;color:#2A0A13;background:linear-gradient(145deg,#FB7299,#FFC9D8);
+  }
+  .arow:nth-child(2n) .a-ava{background:linear-gradient(145deg,#4CC3FF,#A9E4FF)}
+  .arow:nth-child(3n) .a-ava{background:linear-gradient(145deg,#39B58A,#A6E4B4)}
+  .a-mid{flex:1;min-width:0}
+  .a-name{font-size:12.8px;font-weight:700;display:flex;align-items:center;gap:6px}
+  .a-name .lv{font-size:8.5px;font-weight:800;color:#FFD37A;border:1px solid rgba(255,211,122,.4);border-radius:3px;padding:0 3px}
+  .a-name .cur{font-size:8.5px;font-weight:800;color:#2A0A13;background:linear-gradient(120deg,#FFC9D8,#FB7299);padding:1px 5px;border-radius:4px}
+  .a-sub{font-size:10px;color:var(--text-3);margin-top:2px}
+  .arow .rm{
+    border:none;background:transparent;color:var(--text-3);font-size:10.5px;cursor:pointer;
+    font-family:inherit;padding:4px 6px;border-radius:6px;flex:0 0 auto;
+  }
+  .arow .rm:hover{background:rgba(255,122,138,.12);color:#FF7A8A}
+  .logout-note{font-size:10.5px;color:var(--text-3);line-height:1.7;text-align:center;margin-top:8px}
+
+  /* 登录 sheet 特化 */
+  .qr{width:132px;height:132px;border-radius:14px;margin:2px auto 12px;background:
+     repeating-conic-gradient(#E9EAEE 0 25%, #B9BCC6 0 50%) 0 0/14px 14px;
+     border:8px solid #fff;position:relative}
+  .qr::after{content:"";position:absolute;inset:38px;border-radius:8px;background:#0F1015;
+     box-shadow:0 0 0 5px #fff}
+  .qr-frame{position:relative;width:152px;height:152px;margin:2px auto 8px;display:grid;place-items:center;
+     background:#fff;border-radius:18px}
+  .qr-frame::before{content:"";width:120px;height:120px;border-radius:12px;
+     background:repeating-conic-gradient(#20222A 0 25%, #EDEFF4 0 50%) 0 0/12px 12px;opacity:.9;
+     -webkit-mask:radial-gradient(circle at 50% 50%, transparent 34%, #000 35%)}
+  .login-note{font-size:11px;color:var(--text-3);line-height:1.8;margin:0 20px 14px;text-align:center}
+
+  /* toast */
+  .toast{
+    position:absolute;left:50%;bottom:96px;transform:translate(-50%,14px);z-index:95;
+    background:rgba(28,30,36,.96);border:1px solid rgba(255,255,255,.12);color:#fff;
+    padding:9px 15px;border-radius:11px;font-size:11.5px;font-weight:600;opacity:0;pointer-events:none;
+    transition:.24s;backdrop-filter:blur(12px);white-space:nowrap;
+  }
+  .toast.on{opacity:1;transform:translate(-50%,0)}
+
+  /* ---------------- 追番 ---------------- */
+  .day-strip{display:flex;gap:5px;padding:2px 12px 12px}
+  .day{
+    flex:1;text-align:center;padding:6px 0 5px;border-radius:10px;background:var(--panel);
+    border:1px solid rgba(255,255,255,.05);cursor:pointer;transition:.16s;user-select:none;
+  }
+  .day:hover{background:rgba(255,255,255,.07)}
+  .day .w{font-size:10.5px;color:var(--text-3)}
+  .day .d{font-size:13.5px;font-weight:700;margin-top:1px}
+  .day .dot{width:3px;height:3px;border-radius:50%;background:var(--pink);margin:3px auto 0;opacity:.8}
+  .day .dot.hide{visibility:hidden}
+  .day.today{border-color:rgba(251,114,153,.5)}
+  .day.today .w,.day.today .d{color:#FFB3C7}
+  .day.on{background:linear-gradient(135deg,#FB7299,#FF8FB0);border-color:transparent}
+  .day.on .w{color:#5A1B2C}
+  .day.on .d{color:#2A0A13}
+  .day.on .dot{background:#2A0A13;opacity:.6}
+  .anime-toggle{font-size:10.5px;font-weight:700;color:var(--text-3);cursor:pointer;transition:.15s;white-space:nowrap}
+  .anime-toggle:hover{color:var(--text-2)}
+  .anime-toggle.on{color:var(--pink)}
+  .anime-list{padding:4px 12px 100px;display:flex;flex-direction:column;gap:9px}
+  .acard{
+    background:var(--panel);border:1px solid rgba(255,255,255,.06);border-radius:14px;padding:9px;
+    transition:.18s;
+  }
+  .acard:hover{border-color:rgba(255,255,255,.14);transform:translateY(-1px)}
+  .acard.dead{border-color:rgba(226,75,74,.4)}
+  .acard.fin{opacity:.58}
+  .acard-top{display:flex;gap:10px;cursor:pointer;border-radius:9px;transition:.15s}
+  .acard-top:active{opacity:.86;transform:scale(.996)}
+  .acover{
+    width:96px;height:60px;border-radius:9px;flex:0 0 96px;position:relative;overflow:hidden;
+    display:grid;place-items:center;font-size:20px;font-weight:800;color:rgba(255,255,255,.9);
+  }
+  .acover .ep{
+    position:absolute;left:5px;top:5px;font-size:9px;font-weight:800;padding:2px 5px;border-radius:5px;
+    background:rgba(0,0,0,.55);color:#fff;letter-spacing:.2px;
+  }
+  .acover .bad{
+    position:absolute;right:5px;top:5px;font-size:9px;font-weight:800;padding:2px 5px;border-radius:5px;
+    background:#E24B4A;color:#fff;
+  }
+  .ainfo{flex:1;min-width:0;display:flex;flex-direction:column}
+  .atitle{
+    font-size:13.5px;font-weight:600;line-height:1.4;color:#EDEEF2;
+    display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;
+  }
+  .ameta{font-size:11px;color:var(--text-3);margin-top:5px;display:flex;align-items:center;gap:5px;flex-wrap:wrap}
+  .ameta .auto{font-size:9px;font-weight:800;color:var(--pink);background:var(--pink-soft);border-radius:5px;padding:1px 4px}
+  .abar{height:3px;border-radius:2px;background:rgba(255,255,255,.08);margin-top:7px;overflow:hidden}
+  .abar i{display:block;height:3px;border-radius:2px;background:var(--pink)}
+  .aacts{display:flex;align-items:center;gap:6px;margin-top:9px}
+  .mini{
+    border:none;font-family:inherit;font-size:11.5px;font-weight:700;padding:5px 9px;border-radius:10px;
+    background:rgba(255,255,255,.06);color:var(--text-2);cursor:pointer;transition:.15s;white-space:nowrap;
+  }
+  .mini:hover{background:rgba(255,255,255,.12);color:#fff}
+  .mini.pink{background:var(--pink-soft);color:#FFB3C7}
+  .mini.pink:hover{background:rgba(251,114,153,.24);color:#FFD0DC}
+  .mini.red{background:rgba(226,75,74,.14);color:#F09595}
+  .mini.red:hover{background:rgba(226,75,74,.24);color:#FFC2C2}
+  .site{font-size:9.5px;color:var(--text-3);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  .dots{
+    width:30px;height:26px;border-radius:10px;background:rgba(255,255,255,.06);color:var(--text-2);
+    display:grid;place-items:center;font-size:12px;cursor:pointer;flex:0 0 30px;
+  }
+  .dots:hover{background:rgba(255,255,255,.12);color:#fff}
+  .anime-empty{
+    border:1px dashed rgba(255,255,255,.14);border-radius:14px;padding:38px 0;text-align:center;
+    font-size:11.5px;color:var(--text-3);line-height:1.9;
+  }
+
+  /* 链接维护 sheet */
+  .lnk-sec{padding:0 6px;margin-bottom:9px}
+  .lnk-label{font-size:10.5px;color:var(--text-3);font-weight:700;letter-spacing:.4px;margin:0 4px 6px}
+  .lnk-card{background:rgba(255,255,255,.045);border:1px solid rgba(255,255,255,.06);border-radius:12px;padding:10px}
+  .lnk-title{font-size:12.5px;font-weight:700}
+  .lnk-url{
+    font-size:10.5px;color:var(--text-2);line-height:1.5;margin-top:4px;word-break:break-all;
+    font-family:ui-monospace,Menlo,monospace;
+  }
+  .lnk-row{display:flex;align-items:center;gap:6px;margin-top:8px;flex-wrap:wrap}
+  .lnk-badge{font-size:10px;font-weight:700;padding:2px 7px;border-radius:9px;display:inline-flex;align-items:center;gap:4px}
+  .lnk-badge.ok{color:#8FE3BB;background:rgba(74,222,128,.12)}
+  .lnk-badge.dead{color:#F09595;background:rgba(226,75,74,.14)}
+  .lnk-badge.unknown{color:var(--text-2);background:rgba(255,255,255,.07)}
+  .lnk-time{font-size:10px;color:var(--text-3)}
+  .lnk-input{
+    flex:1;min-width:0;background:rgba(255,255,255,.05);border:1px solid rgba(255,255,255,.08);
+    border-radius:9px;padding:8px 10px;color:var(--text);font-size:11.5px;font-family:inherit;outline:none;
+  }
+  .lnk-input:focus{border-color:rgba(251,114,153,.45)}
+  .lnk-alt + .lnk-alt{border-top:1px solid rgba(255,255,255,.06);margin-top:8px;padding-top:8px}
+  .lnk-alt .acts{display:flex;align-items:center;gap:10px;margin-top:6px;font-size:10.5px}
+  .lnk-alt .acts button{
+    border:none;background:none;font-family:inherit;font-size:10.5px;font-weight:700;
+    color:#FFB3C7;cursor:pointer;padding:0;
+  }
+  .lnk-alt .acts button.del{color:#F09595}
+  .lnk-alt .acts .host{margin-left:auto;color:var(--text-3);font-weight:400}
+  .lnk-foot-tip{font-size:10px;color:var(--text-3);line-height:1.7;margin:6px 4px 0}
+
+  /* 加入追番 sheet */
+  .qa-sec{padding:0 6px;margin-bottom:9px}
+  .qa-seg{display:flex;gap:4px;background:rgba(255,255,255,.06);border-radius:11px;padding:3px;margin:0 18px 10px}
+  .qa-seg-btn{flex:1;text-align:center;padding:7px 0;border-radius:9px;font-size:11.5px;font-weight:700;color:var(--text-2);cursor:pointer;transition:.15s}
+  .qa-seg-btn.on{background:linear-gradient(120deg,#FFC9D8,#FB7299);color:#2A0A13}
+  .qa-video{display:flex;gap:10px;align-items:center;background:rgba(255,255,255,.045);border:1px solid rgba(255,255,255,.06);border-radius:12px;padding:9px}
+  .qa-cover{width:78px;height:46px;border-radius:8px;display:grid;place-items:center;font-weight:800;font-size:15px;color:rgba(11,12,16,.72);flex:0 0 auto}
+  .qa-vt{font-size:12px;font-weight:600;line-height:1.45;max-height:2.9em;overflow:hidden}
+  .qa-vm{font-size:10.5px;color:var(--text-3);margin-top:3px}
+  .qa-vb{font-size:9.5px;color:var(--text-3);font-family:ui-monospace,Menlo,monospace;margin-top:2px}
+  .qa-row{display:flex;align-items:center;justify-content:space-between;gap:10px;margin-top:8px;font-size:11.5px;color:var(--text-2)}
+  .qa-select{
+    background:rgba(255,255,255,.06);border:1px solid rgba(255,255,255,.08);border-radius:8px;
+    color:var(--text);font-family:inherit;font-size:11.5px;padding:5px 8px;outline:none;
+  }
+  .qa-step{display:flex;align-items:center;gap:9px}
+  .qa-step button{
+    width:24px;height:24px;border-radius:7px;border:none;background:rgba(255,255,255,.09);
+    color:#fff;font-size:13px;font-family:inherit;cursor:pointer;
+  }
+  .qa-step button:hover{background:rgba(255,255,255,.16)}
+  .qa-step b{font-size:12px;min-width:36px;text-align:center;font-variant-numeric:tabular-nums}
+  .qa-pick{display:flex;align-items:center;gap:9px;padding:8px 2px;cursor:pointer}
+  .qa-pick + .qa-pick{border-top:1px solid rgba(255,255,255,.06)}
+  .qa-pick .t{font-size:12px;font-weight:600;line-height:1.4;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  .qa-pick .m{font-size:10px;color:var(--text-3);margin-top:2px}
+  .qa-pick .m .same{color:#FFB3C7}
+  .qa-pick .r{margin-left:auto;width:16px;height:16px;border-radius:50%;border:1.5px solid rgba(255,255,255,.2);flex:0 0 auto}
+  .qa-pick.on .r{border-color:var(--pink);background:var(--pink);box-shadow:inset 0 0 0 3px #14161C}
+
+  /* ---------------- 右侧说明面板 ---------------- */
+  .side{flex:0 0 372px;max-width:420px;padding-top:6px}
+  .side .kicker{font-size:11px;letter-spacing:2.4px;color:var(--pink);font-weight:700;text-transform:uppercase}
+  .side h2{font-size:26px;margin:10px 0 8px;letter-spacing:-.4px;line-height:1.24}
+  .side .lead{font-size:13px;line-height:1.85;color:var(--text-2);margin:0 0 22px}
+  .block{margin-bottom:22px}
+  .block-t{font-size:11px;letter-spacing:1.4px;color:var(--text-3);font-weight:700;margin-bottom:10px;text-transform:uppercase}
+  .states{display:flex;flex-wrap:wrap;gap:8px}
+  .state-btn{
+    padding:8px 12px;border-radius:10px;font-size:12px;font-weight:600;cursor:pointer;
+    background:rgba(255,255,255,.05);border:1px solid var(--line);color:var(--text-2);transition:.16s;font-family:inherit;
+  }
+  .state-btn:hover{color:#fff;background:rgba(255,255,255,.1)}
+  .state-btn.active{background:var(--pink-soft);border-color:rgba(251,114,153,.45);color:#FFB3C7}
+  .steps{display:flex;flex-direction:column;gap:1px;background:var(--line);border-radius:12px;overflow:hidden;border:1px solid var(--line)}
+  .step{display:flex;gap:11px;padding:11px 13px;background:var(--panel);align-items:flex-start}
+  .step .no{
+    width:18px;height:18px;border-radius:6px;background:rgba(251,114,153,.14);color:#FFA8BF;
+    font-size:10px;font-weight:800;display:grid;place-items:center;flex:0 0 18px;margin-top:1px;
+  }
+  .step .tt{font-size:12.2px;font-weight:600;line-height:1.5}
+  .step .dd{font-size:11px;color:var(--text-3);line-height:1.6;margin-top:2px;word-break:break-all}
+  .tips{margin:0;padding-left:16px;font-size:12px;line-height:1.95;color:var(--text-2)}
+  .tips li::marker{color:var(--pink)}
+  .tips code{font-size:11px;background:rgba(255,255,255,.07);padding:1px 5px;border-radius:4px;color:#FFC9D8;font-family:ui-monospace,Menlo,monospace}
+  .warn{
+    border-left:2px solid #F0B429;background:rgba(240,180,41,.07);border-radius:0 10px 10px 0;
+    padding:10px 12px;font-size:11.6px;line-height:1.8;color:#E7D3A5;
+  }
+  .warn b{color:#FFD37A}
+
+  @media (max-width:1080px){
+    body{flex-direction:column;align-items:center;gap:34px;padding:26px 18px 60px}
+    .device-wrap{position:static;transform:scale(.9);transform-origin:top center;margin-bottom:-70px}
+    .side{flex:1 1 auto;width:100%;max-width:460px}
+  }
+</style>
+</head>
+<body>
+
+<div class="device-wrap">
+  <div class="device">
+    <div class="screen">
+      <div class="notch"></div>
+
+      <!-- ============ 首页 / 关注瀑布流 ============ -->
+      <div class="view" id="viewFeed">
+        <div class="statusbar">
+          <span>9:41</span>
+          <span class="right">
+            <span class="sig"><i></i><i></i><i></i><i></i></span>
+            <span class="wifi"></span>
+            <span class="bat"></span>
+          </span>
+        </div>
+
+        <div class="topbar">
+          <div class="me" id="meBlock">
+            <div class="me-ava" id="meAva">K</div>
+            <div class="me-name" id="meName">Kiwi_2049 <span class="lv">LV5</span><span class="me-caret">▾</span></div>
+          </div>
+          <div style="display:flex;gap:8px">
+            <div class="icon-btn" id="btnRefresh" title="刷新">↻</div>
+            <div class="icon-btn" id="btnFilter" title="分组">☰</div>
+          </div>
+        </div>
+
+        <div class="chips" id="chips"></div>
+        <div class="meta-line" id="metaLine"></div>
+
+        <div class="scroll" id="feedScroll">
+          <div id="feedInner"></div>
+        </div>
+
+        <div class="tabbar">
+          <div class="tab active" data-tab="feed">
+            <svg viewBox="0 0 24 24"><path d="M3 10.5 12 3l9 7.5"/><path d="M5 9.8V20a1 1 0 0 0 1 1h4v-6h4v6h4a1 1 0 0 0 1-1V9.8"/></svg>
+            <span>推荐</span>
+          </div>
+          <div class="tab" data-tab="anime">
+            <svg viewBox="0 0 24 24"><rect x="3" y="5" width="18" height="16" rx="3"/><path d="M8 3v4M16 3v4M3 10h18"/></svg>
+            <span>追番</span>
+          </div>
+          <div class="tab" data-tab="search">
+            <svg viewBox="0 0 24 24"><circle cx="11" cy="11" r="7"/><path d="m16.5 16.5 4 4"/></svg>
+            <span>搜索</span>
+          </div>          <div class="tab" data-tab="profile">
+            <svg viewBox="0 0 24 24"><circle cx="12" cy="8" r="4"/><path d="M4.5 21c0-4.1 3.4-6.5 7.5-6.5s7.5 2.4 7.5 6.5"/></svg>
+            <span>我的</span>
+          </div>
+        </div>
+      </div>
+
+      <!-- ============ 搜索 ============ -->
+      <div class="view hidden" id="viewSearch">
+        <div class="statusbar">
+          <span>9:41</span>
+          <span class="right"><span class="sig"><i></i><i></i><i></i><i></i></span><span class="wifi"></span><span class="bat"></span></span>
+        </div>
+        <div class="topbar"><div><div class="brandline"><h1>搜索</h1></div><div class="sub">搜视频 / UP 主，作为补充入口</div></div></div>
+        <div class="searchbar">
+          <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="#666C78" stroke-width="2"><circle cx="11" cy="11" r="7"/><path d="m16.5 16.5 4 4"/></svg>
+          <input placeholder="搜视频 / UP 主" />
+        </div>
+        <div class="scroll">
+          <div class="block-t" style="padding:0 16px">最近在看</div>
+          <div class="hot">
+            <span>影子跟读</span><span>连读技巧</span><span>雅思口语</span>
+            <span>音标纠正</span><span>美剧听力</span><span>面试英语</span>
+          </div>
+          <div class="hint">搜索只作为补充入口。<br/>首页的信息来源始终是「你关注的 UP 主」，不掺平台推荐。</div>
+        </div>
+        <div class="tabbar">
+          <div class="tab" data-tab="feed"><svg viewBox="0 0 24 24"><path d="M3 10.5 12 3l9 7.5"/><path d="M5 9.8V20a1 1 0 0 0 1 1h4v-6h4v6h4a1 1 0 0 0 1-1V9.8"/></svg><span>推荐</span></div>
+          <div class="tab" data-tab="anime"><svg viewBox="0 0 24 24"><rect x="3" y="5" width="18" height="16" rx="3"/><path d="M8 3v4M16 3v4M3 10h18"/></svg><span>追番</span></div>
+          <div class="tab active" data-tab="search"><svg viewBox="0 0 24 24"><circle cx="11" cy="11" r="7"/><path d="m16.5 16.5 4 4"/></svg><span>搜索</span></div>
+          <div class="tab" data-tab="profile"><svg viewBox="0 0 24 24"><circle cx="12" cy="8" r="4"/><path d="M4.5 21c0-4.1 3.4-6.5 7.5-6.5s7.5 2.4 7.5 6.5"/></svg><span>我的</span></div>
+        </div>
+      </div>
+
+      <!-- ============ 我的 ============ -->
+      <div class="view hidden" id="viewProfile">
+        <div class="statusbar">
+          <span>9:41</span>
+          <span class="right"><span class="sig"><i></i><i></i><i></i><i></i></span><span class="wifi"></span><span class="bat"></span></span>
+        </div>
+        <div class="topbar"><div><div class="brandline"><h1>我的</h1></div><div class="sub">凭证只在本机 Keychain</div></div></div>
+        <div class="scroll">
+          <div class="profile-top">
+            <div class="p-card" id="pCard">
+              <div class="p-ava" id="profAva" style="background:linear-gradient(145deg,#FB7299,#FFC9D8)">K</div>
+              <div style="flex:1;min-width:0">
+                <div class="p-name" id="profName">Kiwi_2049 <span class="lv">LV5</span></div>
+                <div class="p-sub" id="profSub">已登录 · 86 位关注 · 6 个分组</div>
+              </div>
+              <div class="acc-pill" id="profPill">切换 ›</div>
+            </div>
+            <div class="stats">
+              <div class="stat"><div class="n" id="statFollow">86</div><div class="l">关注</div></div>
+              <div class="stat"><div class="n">12</div><div class="l">本次 UP</div></div>
+              <div class="stat"><div class="n">128</div><div class="l">缓存视频</div></div>
+              <div class="stat"><div class="n">6h</div><div class="l">缓存时效</div></div>
+            </div>
+          </div>
+          <div class="list">
+            <div class="row" id="rowAccounts"><div class="ico">⇄</div><div class="lbl">切换账号</div><div class="val" id="rowAccVal">2 个账号</div><div class="arrow">›</div></div>
+            <div class="row" id="rowGroup"><div class="ico">☰</div><div class="lbl">分组与排序</div><div class="val" id="rowGroupVal">默认：口语</div><div class="arrow">›</div></div>
+            <div class="row"><div class="ico">↻</div><div class="lbl">刷新策略</div><div class="val">每次最多 6 位 UP</div><div class="arrow">›</div></div>
+            <div class="row"><div class="ico">◐</div><div class="lbl">外观</div><div class="val">跟随系统</div><div class="arrow">›</div></div>
+          </div>
+          <div class="list">
+            <div class="row"><div class="ico">⌫</div><div class="lbl">清空投稿缓存</div><div class="val">24.6 MB</div><div class="arrow">›</div></div>
+            <div class="row"><div class="ico">ⓘ</div><div class="lbl">关于</div><div class="val">v1.0.0 (2)</div><div class="arrow">›</div></div>
+          </div>
+          <div style="padding:0 16px 40px">
+            <button class="logout" id="btnLogoutProfile">退出当前账号</button>
+            <div class="logout-note" id="logoutNote">退出只清当前账号的凭证，其他账号的登录态保留</div>
+          </div>
+        </div>
+        <div class="tabbar">
+          <div class="tab" data-tab="feed"><svg viewBox="0 0 24 24"><path d="M3 10.5 12 3l9 7.5"/><path d="M5 9.8V20a1 1 0 0 0 1 1h4v-6h4v6h4a1 1 0 0 0 1-1V9.8"/></svg><span>推荐</span></div>
+          <div class="tab" data-tab="anime"><svg viewBox="0 0 24 24"><rect x="3" y="5" width="18" height="16" rx="3"/><path d="M8 3v4M16 3v4M3 10h18"/></svg><span>追番</span></div>
+          <div class="tab" data-tab="search"><svg viewBox="0 0 24 24"><circle cx="11" cy="11" r="7"/><path d="m16.5 16.5 4 4"/></svg><span>搜索</span></div>
+          <div class="tab active" data-tab="profile"><svg viewBox="0 0 24 24"><circle cx="12" cy="8" r="4"/><path d="M4.5 21c0-4.1 3.4-6.5 7.5-6.5s7.5 2.4 7.5 6.5"/></svg><span>我的</span></div>
+        </div>
+      </div>
+
+      <!-- ============ 追番 ============ -->
+      <div class="view hidden" id="viewAnime">
+        <div class="statusbar">
+          <span>9:41</span>
+          <span class="right"><span class="sig"><i></i><i></i><i></i><i></i></span><span class="wifi"></span><span class="bat"></span></span>
+        </div>
+        <div class="topbar">
+          <div>
+            <div class="brandline"><h1>追番</h1></div>
+            <div class="sub" id="animeWeekRange">本周 12月1日 – 12月7日</div>
+          </div>
+          <div style="display:flex;gap:8px">
+            <div class="icon-btn" id="btnAnimeManage" title="追番管理">☰</div>
+            <div class="icon-btn" id="btnAnimeAdd" title="添加番剧">＋</div>
+          </div>
+        </div>
+
+        <div class="day-strip" id="dayStrip"></div>
+
+        <div class="meta-line" style="justify-content:space-between">
+          <span id="animeStats">共 0 部</span>
+          <span class="anime-toggle on" id="btnShowFinished">✓ 显示完结</span>
+        </div>
+
+        <div class="scroll" id="animeScroll">
+          <div class="anime-list" id="animeList"></div>
+        </div>
+
+        <div class="tabbar">
+          <div class="tab" data-tab="feed"><svg viewBox="0 0 24 24"><path d="M3 10.5 12 3l9 7.5"/><path d="M5 9.8V20a1 1 0 0 0 1 1h4v-6h4v6h4a1 1 0 0 0 1-1V9.8"/></svg><span>推荐</span></div>
+          <div class="tab active" data-tab="anime"><svg viewBox="0 0 24 24"><rect x="3" y="5" width="18" height="16" rx="3"/><path d="M8 3v4M16 3v4M3 10h18"/></svg><span>追番</span></div>
+          <div class="tab" data-tab="search"><svg viewBox="0 0 24 24"><circle cx="11" cy="11" r="7"/><path d="m16.5 16.5 4 4"/></svg><span>搜索</span></div>
+          <div class="tab" data-tab="profile"><svg viewBox="0 0 24 24"><circle cx="12" cy="8" r="4"/><path d="M4.5 21c0-4.1 3.4-6.5 7.5-6.5s7.5 2.4 7.5 6.5"/></svg><span>我的</span></div>
+        </div>
+      </div>
+
+      <!-- ============ 详情 ============ -->
+      <div class="view hidden" id="viewDetail">
+        <div class="statusbar">
+          <span>9:41</span>
+          <span class="right"><span class="sig"><i></i><i></i><i></i><i></i></span><span class="wifi"></span><span class="bat"></span></span>
+        </div>
+        <div class="detail-head">
+          <div class="d-btn" id="btnBack">‹</div>
+          <div style="display:flex;gap:8px">
+            <div class="d-btn" id="btnTrack" title="加入追番">
+              <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="#fff" stroke-width="1.9"><rect x="3" y="5" width="18" height="16" rx="3"/><path d="M8 3v4M16 3v4M3 10h18M12 14v5M9.5 16.5h5"/></svg>
+            </div>
+            <div class="d-btn" id="btnMore">⋯</div>
+          </div>
+        </div>
+        <div class="scroll" id="detailScroll"></div>
+        <div class="dbottom">
+          <button class="btn ghost" style="flex:1" id="btnOpenBili">在 B 站打开</button>
+          <button class="btn" style="flex:1.1" id="btnLike">点赞 1.2万</button>
+        </div>
+      </div>
+
+      <!-- 弹层 -->
+      <div class="mask" id="mask"></div>
+
+      <!-- 分组 sheet -->
+      <div class="sheet" id="sheetGroup">
+        <div class="grab"></div>
+        <h3>分组与排序</h3>
+        <div class="desc">这里就是你账号里的关注分组。拖动调整顺序，排第一位的分组会作为打开 App 的默认页 —— 可以是某个分组，也可以是「全部关注」。</div>
+        <div class="sheet-body"><div class="sortlist" id="groupList"></div></div>
+        <div class="sheet-foot">
+          <button class="btn ghost" style="flex:1" data-close>取消</button>
+          <button class="btn" style="flex:1.4" id="btnSaveGroup">保存顺序</button>
+        </div>
+      </div>
+
+      <!-- 登录 sheet -->
+      <div class="sheet" id="sheetLogin">
+        <div class="grab"></div>
+        <h3>登录 B 站账号</h3>
+        <div class="desc">在应用内打开官方登录页，凭证只写入本机 Keychain，不上传任何服务器。</div>
+        <div class="qr-frame"><div class="qr" style="display:none"></div></div>
+        <div class="login-note">
+          用手机 B 站 App 扫码，或使用账号密码登录。<br/>
+          登录只用于读取「你本就有权访问」的关注列表与投稿。
+        </div>
+        <div class="sheet-foot" style="flex-direction:column;gap:8px">
+          <button class="btn wide" id="btnFakeLogin">模拟登录成功</button>
+          <button class="btn ghost wide" data-close>稍后再说</button>
+        </div>
+      </div>
+
+      <!-- 切换账号 sheet -->
+      <div class="sheet" id="sheetAccounts">
+        <div class="grab"></div>
+        <h3>切换账号</h3>
+        <div class="desc">每个账号的凭证单独存在 Keychain，切换只是换一份 cookie，不用重新扫码。</div>
+        <div class="sheet-body">
+          <div class="sortlist" id="accList"></div>
+          <div class="opt" id="accAdd" style="margin-top:8px;border:1px dashed rgba(255,255,255,.14)">
+            <div class="ico2">＋</div><div class="txt">添加账号 · 扫码登录</div>
+          </div>
+        </div>
+        <div class="sheet-foot"><button class="btn ghost wide" data-close>取消</button></div>
+      </div>
+
+      <!-- 链接维护 sheet -->
+      <div class="sheet" id="sheetLink">
+        <div class="grab"></div>
+        <h3>维护链接</h3>
+        <div class="desc">换主链接时旧地址会自动进备用，随时能切回来。</div>
+        <div class="sheet-body" id="linkBody"></div>
+        <div class="sheet-foot"><button class="btn ghost wide" data-close>完成</button></div>
+      </div>
+
+      <!-- 加入追番 sheet（从详情页进入） -->
+      <div class="sheet" id="sheetQuickAdd">
+        <div class="grab"></div>
+        <h3>加入追番</h3>
+        <div class="desc" id="qaDesc">这条视频能站内播放，直接记进追番列表。</div>
+        <div id="qaSeg"></div>
+        <div class="sheet-body" id="qaBody"></div>
+        <div class="sheet-foot">
+          <button class="btn ghost" style="flex:1" data-close>取消</button>
+          <button class="btn" style="flex:1.5" id="qaConfirm">创建</button>
+        </div>
+      </div>
+
+      <div class="toast" id="toast"></div>
+      <div class="homebar"></div>
+    </div>
+  </div>
+</div>
+
+<!-- ============ 说明面板 ============ -->
+<div class="side">
+  <div class="kicker" id="protoKicker">Prototype · v0.3</div>
+  <h2>首页 = 关注 UP 的<br/>视频瀑布流</h2>
+  <p class="lead">
+    移植 resource-hub 已验证的链路：应用内登录抓 cookie → nav 校验 → 关注分组 → 按 UP 拉最新投稿 →
+    打散成池 → 瀑布流。首页不掺平台推荐。
+  </p>
+
+  <div class="block">
+    <div class="block-t">追番页（新增）</div>
+    <div class="states">
+      <button class="state-btn" id="jumpAnime">跳到追番页</button>
+      <button class="state-btn active" id="toggleAuto">自动 +1：开</button>
+    </div>
+    <ul class="tips" style="margin-top:12px">
+      <li>桌面版的 7 列周历 → 手机上改成 <b>7 个日期胶囊 + 当日列表</b>，今天高亮</li>
+      <li>当前集数 = 基准集数 + 过去了几周；超过总集数即判完结</li>
+      <li>B 站 BV 链接直接进站内详情页播放（和首页关注流同一条链路），外站才开应用内 Safari</li>
+      <li>链接失效时卡片标红，主按钮直接变「换链接」</li>
+      <li>换主链接时旧地址自动进备用；备用链接可一键切回</li>
+    </ul>
+  </div>
+
+  <div class="block">
+    <div class="block-t">加入追番（新增）</div>
+    <div class="states">
+      <button class="state-btn" id="jumpTrack">从详情页加入追番</button>
+    </div>
+    <ul class="tips" style="margin-top:12px">
+      <li>详情页右上「日历 +」→ 弹出「加入追番」，一条视频两件事：<b>新建番剧</b> 或 <b>换到已有番剧</b></li>
+      <li>新建时填 <b>更新日 / 更新时间 / 当前集数</b>（总集数可留空），保存后直接进周历并跳到那一天</li>
+      <li>更新已有时只换主链接，<b>旧地址自动进备用</b>，集数和更新日不动</li>
+      <li>如果这条 BV 已经作为主链接或备用链接存在，进弹层会默认停在「更新已有」并选中那部番</li>
+      <li>首页关注流点进详情页也一样能加，不用先切到追番页再手贴链接</li>
+    </ul>
+  </div>
+
+  <div class="block">
+    <div class="block-t">切换页面状态</div>
+    <div class="states">
+      <button class="state-btn active" data-state="normal">正常</button>
+      <button class="state-btn" data-state="skeleton">首屏骨架</button>
+      <button class="state-btn" data-state="guest">未登录</button>
+      <button class="state-btn" data-state="empty">空分组</button>
+      <button class="state-btn" data-state="risk">风控拦截</button>
+    </div>
+  </div>
+
+  <div class="block">
+    <div class="block-t">NEW 角标判定</div>
+    <div class="states">
+      <button class="state-btn" data-new="today">当天 0 点后</button>
+      <button class="state-btn active" data-new="24">24 小时</button>
+      <button class="state-btn" data-new="48">48 小时</button>
+    </div>
+  </div>
+
+  <div class="block">
+    <div class="block-t">数据链路</div>
+    <div class="steps">
+      <div class="step"><div class="no">1</div><div><div class="tt">应用内登录 → Keychain</div><div class="dd">passport 登录页 · 抓 SESSDATA / bili_jct / DedeUserID / buvid3</div></div></div>
+      <div class="step"><div class="no">2</div><div><div class="tt">nav 校验 + 取 wbi_img</div><div class="dd">isLogin 为真才算登录；wbi_img 用于签名</div></div></div>
+      <div class="step"><div class="no">3</div><div><div class="tt">关注分组 → 成员列表</div><div class="dd">/x/relation/tags · /x/relation/tag?tagid=</div></div></div>
+      <div class="step"><div class="no">4</div><div><div class="tt">逐 UP 拉最新投稿（WBI 签名）</div><div class="dd">/x/space/wbi/arc/search · 每 UP 8 条 · 12h 缓存</div></div></div>
+      <div class="step"><div class="no">5</div><div><div class="tt">池化 → 打散 → 双列瀑布流</div><div class="dd">去重 + 已看降权 + 每批 36 张</div></div></div>
+    </div>
+  </div>
+
+  <div class="block">
+    <div class="block-t">交互可以点</div>
+    <ul class="tips">
+      <li>顶部 tab = 你账号里的关注分组（真机由 <code>/x/relation/tags</code> 返回）</li>
+      <li>「⇅ 排序」→ 拖动 / 上下移，可把某分组排到「全部关注」前面</li>
+      <li>排第一的分组 = 打开 App 的默认页，顺序写进本地存储</li>
+      <li>点左上角头像 → 进「我的」页（切换账号 / 退出登录）</li>
+      <li>点卡片 → 详情页；右上 ↻ → 补 6 位 UP 并重排</li>
+      <li>切换账号不重新扫码：每个账号一份凭证，原账号登录态保留</li>
+      <li>状态按钮 → 五种首屏形态</li>
+    </ul>
+  </div>
+
+  <div class="block">
+    <div class="block-t">版本与存档</div>
+    <div class="states">
+      <span class="state-btn active" style="cursor:default" id="verNow">当前 v0.4</span>
+      <a class="state-btn" style="text-decoration:none" href="dist/v0.3/index.html" target="_blank">v0.3 存档 ↗</a>
+      <a class="state-btn" style="text-decoration:none" href="dist/v0.2/index.html" target="_blank">v0.2 存档 ↗</a>
+    </div>
+    <div class="hint" style="padding:9px 2px 0">
+      改动大的版本，先把当前 <b>index.html</b> 连同 README 复制到 <b>dist/&lt;版本&gt;/</b> 再动当前文件。
+      存档页是自包含的，可以单独打开。
+    </div>
+  </div>
+
+  <div class="warn">
+    <b>移植时必改一处：</b>现有 <code>BilibiliEndpoint.swift</code> 会给 api 带 <code>Origin</code> 头，
+    参考项目实测会被判「未登录」（nav 返回 -101、playurl 掉 480P）。去掉即可。
+  </div>
+</div>
+
+<script>
+/* ================= 版本 ================= */
+// 改版本时同步：这里、<title>、右侧「当前 vX.Y」按钮，然后把旧版存档到 dist/<版本>/
+const PROTO_VERSION = 'v0.4';
+const PROTO_DATE = '2026-12-02';
+
+/* ================= 数据 ================= */
+// g = 该 UP 所属的关注分组（真实场景由 /x/relation/tag 返回，这里写死演示）
+const UPS = [
+  { name:'英语兔',        c:'#5B7CFA', c2:'#9BB0FF', g:'speak'  },
+  { name:'瑞秋英语Rachel', c:'#E0526B', c2:'#FFA7B6', g:'pron'   },
+  { name:'口语老炮儿马思瑞', c:'#F0553C', c2:'#FFB199', g:'speak'  },
+  { name:'昂克英文君',    c:'#39B58A', c2:'#9BE7C9', g:'listen' },
+  { name:'Emily英语',     c:'#7A5CFA', c2:'#C2B2FF', g:'pron'   },
+  { name:'Coach Shane',  c:'#C9A227', c2:'#F4DD90', g:'listen' },
+  { name:'夏鹏',          c:'#2E8BC0', c2:'#9AD4F5', g:'gram'   },
+  { name:'杨家成',        c:'#8A6E4B', c2:'#DCC3A3', g:'speak'  },
+  { name:'早安英文',      c:'#3E9E5B', c2:'#A6E4B4', g:'speak'  },
+  { name:'TeacherGwen',  c:'#B05DC0', c2:'#E4B4EE', g:'gram'   },
+  { name:'阿则外英语笔记', c:'#4A5A78', c2:'#A9BCD9', g:'vocab'  },
+  { name:'英语学习笔记',  c:'#2B7A78', c2:'#9CD8D6', g:'speak'  }
+];
+const CATS = ['口语','发音','听力','语法','词汇','跟读','情景','精听'];
+
+const VIDEOS = [
+  { t:'每天 15 分钟影子跟读，三个月后我的口语发生了什么', up:0, ratio:1.34, dur:'18:42', views:'46.2万', h:3,   cat:'跟读' },
+  { t:'连读到底怎么练？把 this is it 拆开念给你听', up:1, ratio:0.75, dur:'04:12', views:'218万',  h:26,  cat:'发音' },
+  { t:'"I\'m fine" 说腻了，这 12 句更地道', up:2, ratio:1.15, dur:'12:06', views:'89.4万', h:8,   cat:'口语' },
+  { t:'听懂美剧的关键：不是词汇量，是这三类弱读', up:3, ratio:0.82, dur:'09:37', views:'324万', h:52,  cat:'听力' },
+  { t:'48 个音标重新学一遍：口型、舌位、常见错读', up:4, ratio:1.5, dur:'1:04:28', views:'32.1万', h:96, cat:'发音' },
+  { t:'Daily English Dictation 732｜每天一句听写', up:5, ratio:1.2, dur:'15:53', views:'112万', h:34,  cat:'精听' },
+  { t:'背单词最蠢的方式，就是按字母表从头背', up:6, ratio:0.9, dur:'11:24', views:'176万', h:14,  cat:'词汇' },
+  { t:'为什么你听懂了每个词，却听不懂整句话', up:7, ratio:1.42, dur:'26:10', views:'58.7万', h:130, cat:'听力' },
+  { t:'英语思维不是玄学：从 20 个小句块开始搭', up:8, ratio:0.78, dur:'08:19', views:'205万', h:61, cat:'口语' },
+  { t:'面试自我介绍模板，背完直接能用（附音频）', up:9, ratio:1.28, dur:'21:47', views:'41.3万', h:23,  cat:'情景' },
+  { t:'时态别再背表格了，画一条时间轴就懂了', up:10, ratio:1.05, dur:'14:02', views:'27.6万', h:44, cat:'语法' },
+  { t:'从 5.5 到 7.5：我的雅思口语三个月复盘', up:11, ratio:0.86, dur:'17:36', views:'156万', h:6,  cat:'口语' },
+  { t:'餐厅点单全流程，跟着念 20 句就够用', up:2, ratio:1.12, dur:'13:28', views:'33.8万', h:88,  cat:'情景' },
+  { t:'这几个音中国人几乎都发错：θ / ð / r / l', up:1, ratio:0.72, dur:'07:45', views:'98.2万', h:29, cat:'发音' },
+  { t:'把一段 BBC 精听 5 遍，我的笔记长这样', up:3, ratio:1.36, dur:'16:19', views:'64.5万', h:150, cat:'精听' },
+  { t:'商务邮件里最容易被误用的 10 个表达', up:6, ratio:0.95, dur:'10:08', views:'287万', h:110, cat:'语法' }
+];
+
+// 发布时间由「距今小时数」算出，NEW 判定实时计算（不是写死的布尔值）
+const BOOT_AT = Date.now();
+VIDEOS.forEach(v => { v.pub = BOOT_AT - v.h * 3600 * 1000; });
+
+// NEW 判定窗口：'today' 当天 0 点后 | 数字 = 滚动小时数
+let newWindow = 24;
+function isNew(v){
+  if (newWindow === 'today'){
+    const d = new Date(v.pub), n = new Date();
+    return v.pub <= BOOT_AT && d.toDateString() === n.toDateString();
+  }
+  return BOOT_AT - v.pub < newWindow * 3600 * 1000;
+}
+function relTime(pub){
+  const m = Math.floor((BOOT_AT - pub) / 60000);
+  if (m < 60) return Math.max(1, m) + ' 分钟前';
+  const hr = Math.floor(m / 60);
+  if (hr < 24) return hr + ' 小时前';
+  const d = Math.floor(hr / 24);
+  if (d === 1) return '昨天';
+  if (d < 30) return d + ' 天前';
+  return Math.floor(d / 30) + ' 个月前';
+}
+
+// 登录账号的关注分组。真实实现来自 /x/relation/tags（tagid + name + count）
+const GROUPS = [
+  { id:'speak', name:'英语口语',    short:'口语', cnt:32 },
+  { id:'all',   name:'全部关注',    short:'全部', cnt:86 },
+  { id:'pron',  name:'发音纠正',    short:'发音', cnt:18 },
+  { id:'listen',name:'听力 · 精听', short:'听力', cnt:21 },
+  { id:'gram',  name:'语法与写作',  short:'语法', cnt:9  },
+  { id:'vocab', name:'词汇 · 词根', short:'词汇', cnt:14 }
+];
+
+const ORDER_KEY = 'fb.groupOrder.v1';
+const GROUP_BY_ID = Object.fromEntries(GROUPS.map(g => [g.id, g]));
+
+// 顺序 = 顶部 tab 顺序 = 默认首页由第一条决定
+function loadOrder(){
+  try{
+    const saved = JSON.parse(localStorage.getItem(ORDER_KEY) || 'null');
+    if (Array.isArray(saved) && saved.length === GROUPS.length &&
+        saved.every(id => GROUP_BY_ID[id]) &&
+        new Set(saved).size === GROUPS.length) return saved;
+  }catch(e){}
+  return GROUPS.map(g => g.id);   // 默认顺序，口语排在全部关注前面
+}
+let groupOrder = loadOrder();
+
+/* ================= 状态 ================= */
+let state = {
+  tab:'feed',
+  view:'feed',
+  feed:'normal',      // normal | skeleton | guest | empty | risk
+  group: groupOrder[0] // 当前 tab = 打开 App 时默认第一个分组
+};
+
+// 多账号：每个账号一份独立凭证（SESSDATA / bili_jct / DedeUserID / buvid3），
+// 切换账号 = 切换「当前使用哪一份」，不销毁其他账号的登录态。
+const ACCOUNT_POOL = [
+  { mid: 1001, name: 'Kiwi_2049',   level: 5, follows: 86, groups: 6 },
+  { mid: 2002, name: 'Momo学英语',  level: 4, follows: 132, groups: 4 },
+  { mid: 3003, name: 'Leo_English', level: 3, follows: 47, groups: 3 }
+];
+let accounts = [ACCOUNT_POOL[0], ACCOUNT_POOL[1]];
+let activeMid = ACCOUNT_POOL[0].mid;
+function activeAccount(){ return accounts.find(a => a.mid === activeMid) || null; }
+
+const $ = (s, r=document) => r.querySelector(s);
+const $$ = (s, r=document) => [...r.querySelectorAll(s)];
+
+function initials(name){ return name.replace(/[^\u4e00-\u9fa5A-Za-z]/g,'').slice(0,1) || 'B'; }
+function esc(s){ return String(s).replace(/[&<>"]/g, m => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[m])); }
+
+// 左上角头像 + 昵称，以及「我的」页账号区，都从 activeAccount() 渲染
+function renderMe(){
+  const me = $('#meBlock');
+  if (!me) return;
+  const a = activeAccount();
+  const signedIn = !!a;
+
+  me.classList.toggle('guest', !signedIn);
+  $('#meAva').textContent = signedIn ? initials(a.name) : '?';
+  $('#meName').innerHTML = signedIn
+    ? `${esc(a.name)} <span class="lv">LV${a.level}</span><span class="me-caret">▾</span>`
+    : `未登录 <span class="me-caret">▾</span>`;
+
+  // 「我的」页账号卡
+  const pAva = $('#profAva'), pName = $('#profName'), pSub = $('#profSub'), pPill = $('#profPill');
+  if (pAva) pAva.textContent = signedIn ? initials(a.name) : '?';
+  if (pName) pName.innerHTML = signedIn
+    ? `${esc(a.name)} <span class="lv">LV${a.level}</span>` : '未登录';
+  if (pSub) pSub.textContent = signedIn
+    ? `已登录 · ${a.follows} 位关注 · ${a.groups} 个分组`
+    : '登录后才会出现内容';
+  if (pPill) pPill.textContent = signedIn ? '切换 ›' : '登录 ›';
+
+  // 账号菜单行
+  const statF = $('#statFollow');
+  if (statF) statF.textContent = signedIn ? a.follows : '—';
+
+  const rowAcc = $('#rowAccounts'), rowAccVal = $('#rowAccVal');
+  if (rowAccVal) rowAccVal.textContent = accounts.length
+    ? `${accounts.length} 个账号${accounts.length > 1 ? ' · 免重新登录' : ''}` : '未登录';
+  if (rowAcc) rowAcc.style.display = signedIn ? '' : 'none';
+
+  // 底部按钮：登录 / 退出当前账号
+  const btn = $('#btnLogoutProfile'), note = $('#logoutNote');
+  if (btn){
+    btn.textContent = signedIn ? '退出当前账号' : '登录 B 站账号';
+    btn.classList.toggle('primary-login', !signedIn);
+    btn.onclick = signedIn ? signOut : () => openSheet('sheetLogin');
+  }
+  if (note) note.textContent = signedIn
+    ? (accounts.length > 1
+        ? '退出只清当前账号的凭证，退出后自动切到另一个已登录账号'
+        : '退出会清空本机保存的凭证，下次需要重新扫码')
+    : '凭证只写入本机 Keychain，不上传任何服务器';
+}
+
+// 退出「当前」账号：其他账号的登录态保留
+function signOut(){
+  const a = activeAccount();
+  if (!a) return;
+  accounts = accounts.filter(x => x.mid !== a.mid);
+
+  if (accounts.length){
+    activeMid = accounts[0].mid;
+    renderMe();
+    closeSheets();
+    state.feed = 'skeleton';
+    showView('feed');
+    setTimeout(() => {
+      state.feed = 'normal';
+      renderFeed();
+      toast(`已退出「${a.name}」· 自动切换到「${accounts[0].name}」`);
+    }, 900);
+  } else {
+    activeMid = null;
+    renderMe();
+    closeSheets();
+    state.feed = 'guest';
+    showView('feed');
+    toast('已退出登录 · Keychain 凭证已清空');
+  }
+}
+
+// 切到另一个已保存的账号（不销毁原账号登录态）
+function switchAccount(mid){
+  if (mid === activeMid) return;
+  const target = accounts.find(a => a.mid === mid);
+  if (!target) return;
+  activeMid = mid;
+  closeSheets();
+  renderMe();
+  state.feed = 'skeleton';
+  showView('feed');
+  setTimeout(() => {
+    state.feed = 'normal';
+    renderFeed();
+    toast(`已切换到「${target.name}」· 分组与缓存重新拉取`);
+  }, 900);
+}
+
+function removeAccount(mid){
+  const a = accounts.find(x => x.mid === mid);
+  if (!a) return;
+  if (mid === activeMid){ signOut(); renderAccounts(); return; }
+  accounts = accounts.filter(x => x.mid !== mid);
+  renderMe();
+  renderAccounts();
+  toast(`已移除「${a.name}」的本机凭证`);
+}
+
+// 账号列表
+function renderAccounts(){
+  const list = $('#accList');
+  if (!list) return;
+  list.innerHTML = accounts.length ? accounts.map(a => {
+    const cur = a.mid === activeMid;
+    return `<div class="arow ${cur ? 'on' : ''}" data-mid="${a.mid}">
+      <div class="a-ava">${initials(a.name)}</div>
+      <div class="a-mid">
+        <div class="a-name">${esc(a.name)} <span class="lv">LV${a.level}</span>${cur ? '<span class="cur">当前</span>' : ''}</div>
+        <div class="a-sub">${cur ? '正在使用 · 关注 ' + a.follows : '点击切换 · 关注 ' + a.follows}</div>
+      </div>
+      <button class="rm" data-rm="${a.mid}">移除</button>
+    </div>`;
+  }).join('') : `<div style="padding:18px;text-align:center;font-size:11.5px;color:var(--text-3)">还没有登录任何账号</div>`;
+
+  $$('#accList .arow').forEach(row => {
+    row.onclick = e => {
+      const rm = e.target.closest('[data-rm]');
+      if (rm){ e.stopPropagation(); removeAccount(Number(rm.dataset.rm)); return; }
+      switchAccount(Number(row.dataset.mid));
+    };
+  });
+}
+
+/* ================= 封面绘制 ================= */
+function coverArt(v){
+  const up = UPS[v.up];
+  return `
+    <div class="art" style="background:linear-gradient(150deg, ${up.c} 0%, ${up.c2} 100%)"></div>
+    <div class="blob" style="width:120px;height:120px;right:-34px;top:-40px;background:rgba(255,255,255,.32)"></div>
+    <div class="blob" style="width:80px;height:80px;left:-26px;bottom:-30px;background:rgba(0,0,0,.28)"></div>
+    <div class="tex"></div>
+    <div class="glyph">${esc(v.cat)}</div>
+  `;
+}
+
+/* ================= 卡片 ================= */
+function cardHTML(v, i){
+  const up = UPS[v.up];
+  return `
+    <div class="card" data-i="${i}">
+      <div class="cover" style="aspect-ratio:1/${v.ratio}">
+        ${coverArt(v)}
+        <div class="play"><span>▶</span></div>
+        ${isNew(v) ? '<div class="badge-new">NEW</div>' : ''}
+        <div class="dur">${v.dur}</div>
+      </div>
+      <div class="card-body">
+        <div class="card-title">${esc(v.t)}</div>
+        <div class="card-foot">
+          <div class="ava" style="background:linear-gradient(140deg,${up.c},${up.c2})">${initials(up.name)}</div>
+          <div class="up-name">${esc(up.name)}</div>
+          <div class="views">▷ ${v.views}</div>
+        </div>
+      </div>
+    </div>`;
+}
+
+/* ================= 渲染瀑布流 ================= */
+// 某个分组下的投稿：真实实现是按该分组成员 mid 逐个拉取后池化
+function videosOf(gid){
+  if (gid === 'all') return VIDEOS.slice();
+  return VIDEOS.filter(v => UPS[v.up].g === gid);
+}
+
+function renderChips(){
+  $('#chips').innerHTML = groupOrder.map(id => {
+    const g = GROUP_BY_ID[id];
+    return `<div class="chip ${state.group===id?'active':''}" data-chip="${id}">
+      ${esc(g.short)} <span class="n">${g.cnt}</span>
+    </div>`;
+  }).join('') + `<div class="chip sortchip" data-chip="__sort">⇅ 排序</div>`;
+}
+
+function renderFeed(){
+  const inner = $('#feedInner');
+  const meta = $('#metaLine');
+
+  renderChips();
+  const cur = GROUP_BY_ID[state.group];
+
+  if (state.feed === 'guest'){
+    meta.innerHTML = `<span class="live-dot"></span> 未登录 · 不会发起任何请求`;
+    inner.innerHTML = `
+      <div class="empty" style="margin:0 -12px">
+        <div class="ic">🔒</div>
+        <h3>首页只喂给你关注的人</h3>
+        <p>登录一次 B 站账号，之后每次打开都是你关注的 UP 主最新投稿，不掺平台推荐。</p>
+        <button class="btn" id="btnLoginInline" style="margin-top:6px">登录 B 站账号</button>
+        <div style="font-size:10.5px;color:var(--text-3);margin-top:4px">凭证只存本机 Keychain · 可随时退出</div>
+      </div>`;
+    bindEmptyBtns();
+    return;
+  }
+
+  if (state.feed === 'empty'){
+    meta.innerHTML = `<span style="color:#F0B429">●</span> 分组「${esc(cur.short)}」未取到投稿 · 可换分组或稍后重试`;
+    inner.innerHTML = `
+      <div class="empty" style="margin:0 -12px">
+        <div class="ic">🫙</div>
+        <h3>这个分组下暂时没内容</h3>
+        <p>可能分组里没人、或这些 UP 最近没发投稿。换个分组，或去「我的」调整分组顺序。</p>
+        <div style="display:flex;gap:8px;margin-top:8px">
+          <button class="btn ghost" id="btnSwitchGroup">换个分组</button>
+          <button class="btn" id="btnRetry">重新获取</button>
+        </div>
+      </div>`;
+    bindEmptyBtns();
+    return;
+  }
+
+  if (state.feed === 'risk'){
+    meta.innerHTML = `<span style="color:#F0553C">●</span> -352 风控校验失败 · 已退回本地缓存`;
+    const pool = VIDEOS.slice(0, 8);
+    inner.innerHTML = `
+      <div style="margin:0 4px 12px;padding:11px 13px;border-radius:12px;background:rgba(240,181,41,.09);
+        border:1px solid rgba(240,181,41,.28);font-size:11.5px;line-height:1.75;color:#E7D3A5">
+        请求太快被风控了。列表已用 <b>6 小时前</b>的缓存兜底，等一分钟再刷新会更完整。
+      </div>
+      <div class="waterfall" style="padding:0 0 20px">${twoCols(pool)}</div>`;
+    bindCards();
+    return;
+  }
+
+  if (state.feed === 'skeleton'){
+    meta.innerHTML = `<span class="live-dot"></span> 第 1 / 3 批 · 已缓存 96 条`;
+    inner.innerHTML = `<div class="waterfall" style="padding:2px 0 20px">${skelCols()}</div>`;
+    return;
+  }
+
+  // 正常
+  const pool = videosOf(state.group);
+  const ups = new Set(pool.map(v => v.up)).size;
+  const newCount = pool.filter(isNew).length;
+  meta.innerHTML = `<span class="live-dot"></span> 共 <b>${pool.length}</b> 条${newCount ? ` · <b>${newCount}</b> 条带 NEW` : ''} · 更新于 3 分钟前`;
+  inner.innerHTML = `<div class="waterfall" style="padding:2px 0 20px">${twoCols(pool)}</div>
+    <div style="text-align:center;font-size:10.5px;color:var(--text-3);padding:0 0 90px">已经到底了</div>`;
+  bindCards();
+}
+
+// 双列均衡排版：按卡片估算高度分到较短的一列
+function twoCols(list){
+  const cols = [[],[]];
+  const h = [0,0];
+  list.forEach((v,i) => {
+    const itemH = v.ratio * 168 + 62 + (v.t.length > 18 ? 18 : 0);
+    const k = h[0] <= h[1] ? 0 : 1;
+    cols[k].push(cardHTML(v, VIDEOS.indexOf(v) >= 0 ? VIDEOS.indexOf(v) : i));
+    h[k] += itemH;
+  });
+  return `<div class="col">${cols[0].join('')}</div><div class="col">${cols[1].join('')}</div>`;
+}
+
+function skelCols(){
+  const mk = (r1,r2) => `
+    <div class="sk"><div class="s1" style="aspect-ratio:1/${r1}"></div><div class="s2"></div><div class="s3"></div></div>
+    <div class="sk"><div class="s1" style="aspect-ratio:1/${r2}"></div><div class="s2"></div><div class="s3"></div></div>`;
+  return `<div class="col">${mk(1.3,0.85)}</div><div class="col">${mk(0.95,1.35)}</div>`;
+}
+
+function bindCards(){
+  $$('.card').forEach(c => c.onclick = () => openDetail(Number(c.dataset.i)));
+}
+function bindEmptyBtns(){
+  const a = $('#btnLoginInline'); if (a) a.onclick = () => openSheet('sheetLogin');
+  const b = $('#btnSwitchGroup'); if (b) b.onclick = () => { state.group='speak'; renderFeed(); toast('已切到「口语」分组'); };
+  const c = $('#btnRetry'); if (c) c.onclick = () => { state.feed='skeleton'; renderFeed(); setTimeout(()=>{ state.feed='normal'; renderFeed(); toast('重新获取完成'); }, 1100); };
+}
+
+/* ================= 详情 ================= */
+let detailIndex = 0;
+
+function openDetail(i){
+  detailIndex = i;
+  const v = VIDEOS[i] || VIDEOS[0];
+  const up = UPS[v.up];
+  const rels = VIDEOS.filter((x,k) => k !== i).slice(0,3);
+
+  $('#detailScroll').innerHTML = `
+    <div class="hero">
+      <div style="position:absolute;inset:0;background:linear-gradient(150deg,${up.c},${up.c2})"></div>
+      <div class="blob" style="position:absolute;width:200px;height:200px;right:-50px;top:-46px;border-radius:50%;
+        background:rgba(255,255,255,.28);filter:blur(2px)"></div>
+      <div class="tex" style="position:absolute;inset:0"></div>
+      <div class="scrim"></div>
+    </div>
+    <div class="d-body">
+      <h2 class="d-title">${esc(v.t)}</h2>
+      <div class="d-meta">
+        <span>▷ ${v.views} 播放</span><span class="dot-sep"></span>
+        <span>弹幕 1.2万</span><span class="dot-sep"></span>
+        <span>${relTime(v.pub)}</span><span class="dot-sep"></span>
+        <span>${esc(v.dur)}</span>
+      </div>
+
+      <div class="up-row">
+        <div class="up-ava" style="background:linear-gradient(140deg,${up.c},${up.c2})">${initials(up.name)}</div>
+        <div class="up-info">
+          <div class="n">${esc(up.name)}</div>
+          <div class="f">32.5 万粉丝 · 已关注</div>
+        </div>
+        <button class="follow done" id="btnFollow">已关注</button>
+      </div>
+
+      <div class="player">
+        <div style="position:absolute;inset:0;background:linear-gradient(140deg,#15171F,#0E0F14)"></div>
+        <div class="tex" style="position:absolute;inset:0;opacity:.5"></div>
+        <div class="pin">▶</div>
+        <div class="hook"><span>官方播放器 · WebView</span><span>1080P · 登录态生效</span></div>
+      </div>
+
+      <div class="blocks">
+        <div class="info-card">
+          <div class="k">简介</div>
+          <div class="v">${esc(v.t)}。本页只展示 B 站官方接口返回的信息，播放走官方页面，不做任何解析或下载。</div>
+        </div>
+        <div class="info-card">
+          <div class="k">为什么值得看</div>
+          <div class="v">来自你关注的「${esc(up.name)}」，发布于 ${relTime(v.pub)} · 分类「${esc(v.cat)}」${isNew(v) ? ' · 今天刚更新' : ''}。</div>
+        </div>
+      </div>
+
+      <div class="sec-title">TA 的其他视频</div>
+      ${rels.map(r => {
+        const ru = UPS[r.up];
+        return `<div class="rel" data-jump="${VIDEOS.indexOf(r)}">
+          <div class="thumb">
+            <div style="position:absolute;inset:0;background:linear-gradient(150deg,${ru.c},${ru.c2})"></div>
+            <div class="tex" style="position:absolute;inset:0"></div>
+            <div class="dur" style="font-size:9.5px;right:4px;bottom:4px">${r.dur}</div>
+          </div>
+          <div style="flex:1;min-width:0;padding-top:2px">
+            <div class="t">${esc(r.t)}</div>
+            <div class="m">${esc(ru.name)} · ${r.views}</div>
+          </div>
+        </div>`;
+      }).join('')}
+    </div>`;
+
+  $$('.rel[data-jump]').forEach(el => el.onclick = () => openDetail(Number(el.dataset.jump)));
+  const f = $('#btnFollow');
+  if (f) f.onclick = () => { f.classList.toggle('done'); f.textContent = f.classList.contains('done') ? '已关注' : '+ 关注'; };
+
+  showView('detail');
+}
+
+/* ================= 追番 ================= */
+// 字段与桌面版「新番时间表」一致：day 周一=1 / ep 基准集数 / epWeek 基准周的周一 / total 0=未知
+const ANIME = [
+  { id:'a1', title:'转生为成人游戏魔法探险家（全 13 话）', day:7, ep:4,   total:12, epWeek:'2026-10-12', time:'00:30', site:'哔哩哔哩', glyph:'转', c1:'#3B2A55', c2:'#7B5CA8', url:'https://www.bilibili.com/video/BV165Jv6EEyq', state:'ok', checked:'2 小时前', alts:[] },
+  { id:'a2', title:'凡人修仙传', day:6, ep:197, total:0,  epWeek:'2026-10-19', time:'11:00', site:'agedm.io', glyph:'凡', c1:'#20323A', c2:'#4E7F8C', url:'https://www.agedm.io/play/20200283/1/196', state:'dead', checked:'3 分钟前', alts:['https://www.bilibili.com/bangumi/play/ss28747','https://mgnj.cc/play/20200283'] },
+  { id:'a3', title:'世界最强的魔女 就此开始动（全 12 话）', day:3, ep:2, total:12, epWeek:'2026-10-12', time:'21:00', site:'哔哩哔哩', glyph:'魔', c1:'#3A2140', c2:'#8A4C6D', url:'https://www.bilibili.com/video/BV1YpH166Ekf', state:'ok', checked:'昨天', alts:[] },
+  { id:'a4', title:'佐佐木与文鸟小哔 第二季', day:3, ep:12, total:12, epWeek:'2026-10-12', time:'23:00', site:'哔哩哔哩', glyph:'佐', c1:'#2B3346', c2:'#5A6E96', url:'https://www.bilibili.com/video/BV1Y9sU6oEWp', state:'blocked', checked:'昨天', alts:[] },
+  { id:'a5', title:'转生成为魔剑 第二季', day:3, ep:3, total:12, epWeek:'2026-10-12', time:'23:30', site:'哔哩哔哩', glyph:'剑', c1:'#2A2A3C', c2:'#6C5E8C', url:'https://www.bilibili.com/video/BV1zwpm6dEM6', state:'ok', checked:'2 天前', alts:[] },
+  { id:'a6', title:'重生归还者的魔法一定要特别 第二季', day:4, ep:2, total:12, epWeek:'2026-10-12', time:'01:15', site:'哔哩哔哩', glyph:'归', c1:'#23323C', c2:'#517A8A', url:'https://www.bilibili.com/video/BV1vMpm6QEou', state:'ok', checked:'3 天前', alts:[] },
+  { id:'a7', title:'和没有信徒的女神大人一起攻略异世界', day:7, ep:2, total:12, epWeek:'2026-10-12', time:'22:30', site:'哔哩哔哩', glyph:'神', c1:'#33263A', c2:'#6B4A72', url:'https://www.bilibili.com/video/BV1esy5ztEcC', state:'ok', checked:'2 天前', alts:[] },
+  { id:'a8', title:'乱世千金倪亚・利斯顿', day:2, ep:2, total:12, epWeek:'2026-10-12', time:'21:00', site:'哔哩哔哩', glyph:'千', c1:'#3A2A24', c2:'#8A6250', url:'https://www.bilibili.com/video/BV1jbpq6tE7V', state:'ok', checked:'昨天', alts:[] },
+  { id:'a9', title:'被放逐流放的开挂作弊赋予魔术师', day:2, ep:2, total:12, epWeek:'2026-10-12', time:'23:35', site:'哔哩哔哩', glyph:'赋', c1:'#2C2A3E', c2:'#615C8E', url:'https://www.bilibili.com/video/BV1TQpz6nEDj', state:'ok', checked:'4 天前', alts:[] },
+  { id:'a10', title:'转生后的大圣女 极力隐瞒圣女的身份', day:6, ep:5, total:12, epWeek:'2026-10-19', time:'21:00', site:'哔哩哔哩', glyph:'圣', c1:'#3A2C33', c2:'#8A5C6C', url:'https://www.bilibili.com/video/BV1Xx1uzLEDQ', state:'ok', checked:'5 天前', alts:[] }
+];
+
+let animeDay = ((new Date().getDay() + 6) % 7) + 1;
+let animeShowFinished = true;
+let animeAuto = true;
+let linkTarget = null;
+
+function mondayOf(d){
+  const x = new Date(d.getFullYear(), d.getMonth(), d.getDate());
+  x.setDate(x.getDate() - ((x.getDay() + 6) % 7));
+  return x;
+}
+function isoOf(d){
+  const p = n => String(n).padStart(2, '0');
+  return d.getFullYear() + '-' + p(d.getMonth() + 1) + '-' + p(d.getDate());
+}
+function weekDates(){
+  const m = mondayOf(new Date());
+  return Array.from({ length: 7 }, (_, i) => new Date(m.getFullYear(), m.getMonth(), m.getDate() + i));
+}
+function weekDiff(iso){
+  const a = new Date(iso + 'T00:00:00');
+  if (isNaN(a)) return 0;
+  return Math.round((mondayOf(new Date()) - mondayOf(a)) / 604800000);
+}
+function displayEp(it){
+  return animeAuto ? it.ep + Math.max(0, weekDiff(it.epWeek)) : it.ep;
+}
+function isFin(it){
+  return it.total > 0 && displayEp(it) > it.total;
+}
+function hostOf(u){
+  try { return new URL(u).hostname.replace(/^www\./, ''); } catch (e) { return ''; }
+}
+// 绝大多数追番链接就是 B 站 BV 页，直接进站内详情页（和首页关注流同一条链路）；
+// 只有外站链接才开应用内 Safari。bangumi/play/ss 这类不是 BV 页，仍走网页。
+function isBiliVideoLink(u){
+  return /BV[0-9A-Za-z]{10}/.test(u) || /(^|[/?&=])av\d{1,12}/i.test(u) || /b23\.tv/i.test(u);
+}
+function openAnimeLink(u){
+  if (isBiliVideoLink(u)){
+    const m = u.match(/BV[0-9A-Za-z]{10}/);
+    toast('站内详情页 · ' + (m ? m[0] : 'BV 视频') + '（与首页同一播放器）');
+  } else {
+    toast('应用内 Safari · ' + hostOf(u));
+  }
+}
+function normalizeURL(raw){
+  let t = raw.trim();
+  if (t.startsWith('//')) t = 'https:' + t;
+  if (t.startsWith('http://')) t = 'https://' + t.slice(7);
+  if (!/^https?:\/\//i.test(t) && t.includes('.')) t = 'https://' + t;
+  return t;
+}
+
+function renderAnime(){
+  const dates = weekDates();
+  const todayIso = isoOf(new Date());
+
+  $('#animeWeekRange').textContent =
+    '本周 ' + (dates[0].getMonth() + 1) + '月' + dates[0].getDate() + '日 – ' +
+    (dates[6].getMonth() + 1) + '月' + dates[6].getDate() + '日';
+
+  $('#dayStrip').innerHTML = dates.map((d, i) => {
+    const wd = i + 1;
+    const cnt = ANIME.filter(a => a.day === wd).length;
+    const cls = (wd === animeDay ? ' on' : '') + (isoOf(d) === todayIso ? ' today' : '');
+    return '<div class="day' + cls + '" data-day="' + wd + '">' +
+      '<div class="w">' + '一二三四五六日'[i] + '</div>' +
+      '<div class="d">' + d.getDate() + '</div>' +
+      '<div class="dot' + (cnt ? '' : ' hide') + '"></div>' +
+    '</div>';
+  }).join('');
+  $$('#dayStrip .day').forEach(el => {
+    el.onclick = () => { animeDay = Number(el.dataset.day); renderAnime(); };
+  });
+
+  const live = ANIME.filter(a => !isFin(a)).length;
+  $('#animeStats').textContent = '共 ' + ANIME.length + ' 部 · 连载 ' + live + ' · 已完结 ' + (ANIME.length - live);
+  $('#btnShowFinished').classList.toggle('on', animeShowFinished);
+  $('#btnShowFinished').textContent = (animeShowFinished ? '✓ ' : '○ ') + '显示完结';
+
+  let items = ANIME.filter(a => a.day === animeDay);
+  if (!animeShowFinished) items = items.filter(a => !isFin(a));
+  items.sort((a, b) => (a.time || '99:99').localeCompare(b.time || '99:99') || displayEp(a) - displayEp(b));
+
+  $('#animeList').innerHTML = items.length
+    ? items.map(animeCardHTML).join('')
+    : '<div class="anime-empty">这天没有番<br/>点右上角 ＋ 添加，或换到有番的日子</div>';
+
+  $$('#animeList .acard').forEach(card => {
+    const it = ANIME.find(a => a.id === card.dataset.id);
+    card.querySelectorAll('[data-act]').forEach(btn => {
+      btn.onclick = (e) => {
+        e.stopPropagation();
+        const act = btn.dataset.act;
+        if (act === 'open'){
+          if (it.state === 'dead') openLinkSheet(it);
+          else openAnimeLink(it.url);
+        }
+        if (act === 'bump') bumpEp(it);
+        if (act === 'link') openLinkSheet(it);
+      };
+    });
+  });
+}
+
+function animeCardHTML(it){
+  const ep = displayEp(it);
+  const fin = isFin(it);
+  const auto = animeAuto && ep > it.ep;
+  const pct = it.total > 0 ? Math.min(100, Math.round(ep / it.total * 100)) : 0;
+  const epText = it.total > 0
+    ? (fin ? '已完结 · ' + it.total + ' 集' : '第 ' + ep + ' / ' + it.total + ' 集')
+    : '第 ' + ep + ' 集 · 连载中';
+
+  return '<div class="acard' + (fin ? ' fin' : '') + (it.state === 'dead' ? ' dead' : '') + '" data-id="' + it.id + '">' +
+    '<div class="acard-top" data-act="open">' +
+      '<div class="acover" style="background:linear-gradient(140deg,' + it.c1 + ',' + it.c2 + ')">' + it.glyph +
+        (it.total > 0 && !fin ? '<span class="ep">EP' + ep + '</span>' : '') +
+        (it.state === 'dead' ? '<span class="bad">失效</span>' : '') +
+      '</div>' +
+      '<div class="ainfo">' +
+        '<div class="atitle">' + esc(it.title) + '</div>' +
+        '<div class="ameta"><span>' + (it.time || '时间未定') + '</span><span>·</span><span>' + epText + '</span>' +
+          (auto ? '<span class="auto">自动</span>' : '') + '</div>' +
+        (it.total > 0 ? '<div class="abar"><i style="width:' + pct + '%"></i></div>' : '') +
+      '</div>' +
+    '</div>' +
+    '<div class="aacts">' +
+      (it.state === 'dead' ? '<button class="mini red" data-act="open">换链接</button>' : '') +
+      '<button class="mini" data-act="bump">+1 集</button>' +
+      '<span style="flex:1"></span>' +
+      '<span class="site">' + esc(it.site) + '</span>' +
+      '<div class="dots" data-act="link" title="维护链接">⋯</div>' +
+    '</div>' +
+  '</div>';
+}
+
+function bumpEp(it){
+  it.ep = displayEp(it) + 1;
+  it.epWeek = isoOf(mondayOf(new Date()));
+  renderAnime();
+  toast(isFin(it) ? '「' + it.title + '」已完结' : '推进到第 ' + it.ep + ' 集');
+}
+
+/* ---------- 链接维护 ---------- */
+function openLinkSheet(it){
+  linkTarget = it;
+  renderLinkSheet();
+  openSheet('sheetLink');
+}
+
+function linkBadge(state){
+  if (state === 'dead') return '<span class="lnk-badge dead">● 链接失效</span>';
+  if (state === 'ok') return '<span class="lnk-badge ok">● 可访问</span>';
+  if (state === 'blocked') return '<span class="lnk-badge unknown">● 站点受限</span>';
+  return '<span class="lnk-badge unknown">● 未确认</span>';
+}
+
+function renderLinkSheet(){
+  const it = linkTarget;
+  if (!it) return;
+
+  $('#linkBody').innerHTML =
+    '<div class="lnk-sec">' +
+      '<div class="lnk-label">当前主链接</div>' +
+      '<div class="lnk-card">' +
+        '<div class="lnk-title">' + esc(it.title) + '</div>' +
+        '<div class="lnk-url">' + esc(it.url) + '</div>' +
+        '<div class="lnk-row">' + linkBadge(it.state) + '<span class="lnk-time">' + (it.checked || '还没检测过') + '</span>' +
+          '<span class="lnk-time" style="margin-left:auto">' + (isBiliVideoLink(it.url) ? '站内播放' : '应用内 Safari') + '</span>' +
+        '</div>' +
+        '<div class="lnk-row">' +
+          '<button class="mini" data-l="open">打开</button>' +
+          '<button class="mini" data-l="copy">复制</button>' +
+          '<button class="mini" data-l="check" id="lnkCheck">检测链接</button>' +
+          '<span style="flex:1"></span>' +
+          '<button class="mini ' + (it.state === 'dead' ? '' : 'red') + '" id="lnkMark">' +
+            (it.state === 'dead' ? '标记可用' : '标记失效') +
+          '</button>' +
+        '</div>' +
+      '</div>' +
+    '</div>' +
+    '<div class="lnk-sec">' +
+      '<div class="lnk-label">更换链接</div>' +
+      '<div class="lnk-card">' +
+        '<div class="lnk-row" style="margin-top:0">' +
+          '<input class="lnk-input" id="lnkNew" placeholder="粘贴新的播放页地址" />' +
+          '<button class="mini pink" id="lnkReplace">替换</button>' +
+        '</div>' +
+        '<div class="lnk-foot-tip">旧地址会自动收进备用列表，换错了还能切回来。</div>' +
+      '</div>' +
+    '</div>' +
+    '<div class="lnk-sec">' +
+      '<div class="lnk-label">备用链接 ' + it.alts.length + '</div>' +
+      '<div class="lnk-card">' +
+        (it.alts.length
+          ? it.alts.map((u, i) =>
+              '<div class="lnk-alt">' +
+                '<div class="lnk-url">' + esc(u) + '</div>' +
+                '<div class="acts">' +
+                  '<button data-alt="use" data-i="' + i + '">设为主链接</button>' +
+                  '<button class="del" data-alt="del" data-i="' + i + '">删除</button>' +
+                  '<span class="host">' + hostOf(u) + '</span>' +
+                '</div>' +
+              '</div>').join('')
+          : '<div style="font-size:11px;color:var(--text-3);line-height:1.7">还没有备用链接。把常看的几个站在这里各存一份，主链接挂了直接切。</div>') +
+        '<div class="lnk-row" style="margin-top:10px">' +
+          '<input class="lnk-input" id="lnkAlt" placeholder="添加备用链接" />' +
+          '<button class="mini" id="lnkAltAdd">添加</button>' +
+        '</div>' +
+      '</div>' +
+    '</div>';
+
+  $$('#linkBody [data-l]').forEach(b => {
+    b.onclick = () => {
+      if (b.dataset.l === 'open') openAnimeLink(linkTarget.url);
+      if (b.dataset.l === 'copy'){
+        if (navigator.clipboard) navigator.clipboard.writeText(linkTarget.url).catch(() => {});
+        toast('已复制当前主链接');
+      }
+      if (b.dataset.l === 'check') checkLinkNow();
+    };
+  });
+
+  $('#lnkReplace').onclick = () => {
+    const raw = $('#lnkNew').value.trim();
+    if (!raw){ toast('先粘贴新的播放页地址'); return; }
+    const url = normalizeURL(raw);
+    const old = linkTarget.url;
+    if (old && old !== url) linkTarget.alts.unshift(old);
+    linkTarget.alts = [...new Set(linkTarget.alts)].filter(u => u !== url);
+    linkTarget.url = url;
+    linkTarget.site = hostOf(url);
+    linkTarget.state = 'unknown';
+    linkTarget.checked = '';
+    renderLinkSheet();
+    renderAnime();
+    toast('主链接已更新，旧地址已存入备用');
+  };
+
+  $$('#linkBody [data-alt]').forEach(b => {
+    b.onclick = () => {
+      const i = Number(b.dataset.i);
+      if (b.dataset.alt === 'del'){
+        linkTarget.alts.splice(i, 1);
+        renderLinkSheet();
+        renderAnime();
+        toast('已删除备用链接');
+        return;
+      }
+      const url = linkTarget.alts[i];
+      if (!url) return;
+      const old = linkTarget.url;
+      linkTarget.alts.splice(i, 1);
+      if (old && old !== url) linkTarget.alts.unshift(old);
+      linkTarget.url = url;
+      linkTarget.site = hostOf(url);
+      linkTarget.state = 'unknown';
+      linkTarget.checked = '';
+      renderLinkSheet();
+      renderAnime();
+      toast('已切换主链接');
+    };
+  });
+
+  $('#lnkAltAdd').onclick = () => {
+    const raw = $('#lnkAlt').value.trim();
+    if (!raw){ toast('先粘贴地址'); return; }
+    const url = normalizeURL(raw);
+    if (url === linkTarget.url || linkTarget.alts.includes(url)){ toast('这个地址已经在列表里了'); return; }
+    linkTarget.alts.push(url);
+    renderLinkSheet();
+    renderAnime();
+    toast('已加入备用链接');
+  };
+
+  $('#lnkMark').onclick = () => {
+    linkTarget.state = linkTarget.state === 'dead' ? 'unknown' : 'dead';
+    renderLinkSheet();
+    renderAnime();
+    toast(linkTarget.state === 'dead' ? '已标记失效，卡片上会提示换链接' : '已恢复');
+  };
+}
+
+function checkLinkNow(){
+  const btn = $('#lnkCheck');
+  if (btn){ btn.textContent = '检测中…'; btn.disabled = true; }
+  setTimeout(() => {
+    linkTarget.checked = '刚刚检测';
+    if (linkTarget.state === 'dead'){
+      toast('仍返回 404 · 建议切到备用链接');
+    } else {
+      linkTarget.state = 'ok';
+      toast('链接可访问');
+    }
+    renderLinkSheet();
+    renderAnime();
+  }, 800);
+}
+
+/* ---------- 加入追番（从详情页） ---------- */
+let qaIndex = 0;
+let qaMode = 'create';
+let qaPick = null;
+let qaDraft = null;
+
+// 原型没有真实 BV，按视频序号造一个稳定的假号，
+// 这样「新建 → 卡片 → 再进详情点追番」能对上同一条记录。
+function fakeBvid(i){ return 'BV1' + String(i).padStart(2, '0') + '411c7mD'; }
+function bvidOfText(text){
+  const m = (text || '').match(/BV[0-9A-Za-z]{10}/);
+  return m ? m[0] : '';
+}
+function qaLink(i){ return 'https://www.bilibili.com/video/' + fakeBvid(i); }
+
+function openQuickAdd(i){
+  qaIndex = i;
+  const bvid = fakeBvid(i);
+  // 主链接或备用链接用过同一个 BV，就默认停在「更新已有」并选中它。
+  const hit = ANIME.find(a => bvidOfText(a.url) === bvid || a.alts.some(u => bvidOfText(u) === bvid));
+  qaMode = hit ? 'update' : 'create';
+  qaPick = hit ? hit.id : null;
+  qaDraft = {
+    title: VIDEOS[i] ? VIDEOS[i].t : '',
+    day: ((new Date().getDay() + 6) % 7) + 1,
+    time: '22:00',
+    ep: 1,
+    total: 0
+  };
+  renderQuickAdd();
+  openSheet('sheetQuickAdd');
+  if (qaMode === 'update') revealPick();
+}
+
+// 选中的那部番可能排在列表下面，切过去时把弹层内部滚到它（只滚 sheet-body，不动整页）
+function revealPick(){
+  const body = $('#qaBody');
+  const on = $('#qaBody .qa-pick.on');
+  if (!body || !on) return;
+  const box = body.getBoundingClientRect();
+  const row = on.getBoundingClientRect();
+  body.scrollTop += (row.top - box.top) - (body.clientHeight - row.height) / 2;
+}
+
+function renderQuickAdd(){
+  const v = VIDEOS[qaIndex] || VIDEOS[0];
+  const up = UPS[v.up];
+  const q = $('#qaBody');
+
+  const seg = '<div class="qa-seg">' +
+    [['create', '新建番剧'], ['update', '更新已有']].map(([m, label]) =>
+      '<div class="qa-seg-btn' + (qaMode === m ? ' on' : '') + '" data-mode="' + m + '">' + label + '</div>'
+    ).join('') + '</div>';
+
+  const head = '<div class="qa-sec"><div class="qa-video">' +
+    '<div class="qa-cover" style="background:linear-gradient(140deg,' + up.c + ',' + up.c2 + ')">' + initials(up.name) + '</div>' +
+    '<div style="flex:1;min-width:0">' +
+      '<div class="qa-vt">' + esc(v.t) + '</div>' +
+      '<div class="qa-vm">' + esc(up.name) + ' · 站内播放</div>' +
+      '<div class="qa-vb">' + fakeBvid(qaIndex) + '</div>' +
+    '</div>' +
+  '</div></div>';
+
+  let body;
+  if (qaMode === 'create'){
+    body = '<div class="qa-sec">' +
+      '<div class="lnk-label">排期</div>' +
+      '<div class="lnk-card">' +
+        '<input class="lnk-input" id="qaTitle" placeholder="番剧标题" value="' + esc(qaDraft.title) + '" />' +
+        '<div class="qa-row"><span>更新日</span>' +
+          '<select class="qa-select" id="qaDay">' +
+            ['周一', '周二', '周三', '周四', '周五', '周六', '周日'].map((n, k) =>
+              '<option value="' + (k + 1) + '"' + (qaDraft.day === k + 1 ? ' selected' : '') + '>' + n + '</option>').join('') +
+          '</select></div>' +
+        '<div class="qa-row"><span>更新时间</span>' +
+          '<input class="qa-select" type="time" id="qaTime" value="' + qaDraft.time + '" /></div>' +
+        '<div class="qa-row"><span>当前集数</span><div class="qa-step">' +
+          '<button data-step="-1" data-field="ep">−</button><b id="qaEp">' + qaDraft.ep + '</b>' +
+          '<button data-step="1" data-field="ep">＋</button>' +
+        '</div></div>' +
+        '<div class="qa-row"><span>总集数</span><div class="qa-step">' +
+          '<button data-step="-1" data-field="total">−</button><b id="qaTotal">' + (qaDraft.total > 0 ? qaDraft.total : '未知') + '</b>' +
+          '<button data-step="1" data-field="total">＋</button>' +
+        '</div></div>' +
+      '</div>' +
+      '<div class="lnk-foot-tip">填「这条视频是第几集」，之后每周自动 +1。总集数留 0 = 未知，一直按连载中显示。</div>' +
+    '</div>';
+  } else {
+    const rows = ANIME.slice()
+      .sort((a, b) => a.day - b.day || (a.time || '').localeCompare(b.time || ''))
+      .map(a => {
+        const same = bvidOfText(a.url) === fakeBvid(qaIndex);
+        return '<div class="qa-pick' + (qaPick === a.id ? ' on' : '') + '" data-pick="' + a.id + '">' +
+          '<div style="min-width:0;flex:1">' +
+            '<div class="t">' + esc(a.title) + '</div>' +
+            '<div class="m">周' + '一二三四五六日'[a.day - 1] + ' · ' + (a.time || '时间未定') + ' · 第 ' + displayEp(a) + ' 集' +
+              (same ? ' · <span class="same">已在用此视频</span>' : '') + '</div>' +
+          '</div>' +
+          '<div class="r"></div>' +
+        '</div>';
+      }).join('');
+
+    body = '<div class="qa-sec">' +
+      '<div class="lnk-label">把链接更新到</div>' +
+      '<div class="lnk-card">' +
+        (ANIME.length ? rows
+          : '<div style="font-size:11px;color:var(--text-3);line-height:1.7">还没有可更新的番剧，先切到「新建番剧」。</div>') +
+      '</div>' +
+      '<div class="lnk-foot-tip">只换链接，集数和更新日不动；旧地址自动进备用，换错了能切回来。</div>' +
+    '</div>';
+  }
+
+  q.innerHTML = head + body;
+  $('#qaSeg').innerHTML = seg;
+  $('#qaDesc').textContent = qaMode === 'create'
+    ? '这条视频能站内播放，直接记进追番列表。'
+    : '把这部番的主链接换成当前视频，旧地址会留作备用。';
+  $('#qaConfirm').textContent = qaMode === 'create' ? '创建' : '更新链接';
+
+  $$('#qaBody [data-mode]').forEach(b => b.onclick = () => {
+    qaMode = b.dataset.mode;
+    if (qaMode === 'update' && !qaPick) qaPick = ANIME[0] ? ANIME[0].id : null;
+    renderQuickAdd();
+    if (qaMode === 'update') revealPick();
+  });
+  $$('#qaBody [data-pick]').forEach(b => b.onclick = () => { qaPick = b.dataset.pick; renderQuickAdd(); });
+
+  const titleEl = $('#qaTitle');
+  if (titleEl) titleEl.oninput = () => { qaDraft.title = titleEl.value; };
+  const dayEl = $('#qaDay');
+  if (dayEl) dayEl.onchange = () => { qaDraft.day = Number(dayEl.value); };
+  const timeEl = $('#qaTime');
+  if (timeEl) timeEl.onchange = () => { qaDraft.time = timeEl.value || '22:00'; };
+
+  $$('#qaBody [data-step]').forEach(b => b.onclick = () => {
+    const field = b.dataset.field;
+    const delta = Number(b.dataset.step);
+    if (field === 'ep') qaDraft.ep = Math.max(0, qaDraft.ep + delta);
+    if (field === 'total') qaDraft.total = Math.max(0, qaDraft.total + delta);
+    const epEl = $('#qaEp'), totalEl = $('#qaTotal');
+    if (epEl) epEl.textContent = qaDraft.ep;
+    if (totalEl) totalEl.textContent = qaDraft.total > 0 ? qaDraft.total : '未知';
+  });
+}
+
+$('#qaConfirm').onclick = () => {
+  if (qaMode === 'create'){
+    const title = (qaDraft.title || '').trim();
+    if (!title){ toast('先填个标题'); return; }
+
+    ANIME.push({
+      id: 'a' + (ANIME.length + 1) + '-' + Date.now(),
+      title: title,
+      day: qaDraft.day,
+      ep: Math.max(qaDraft.ep, 0),
+      total: Math.max(qaDraft.total, 0),
+      epWeek: isoOf(mondayOf(new Date())),
+      time: qaDraft.time || '22:00',
+      site: '哔哩哔哩',
+      glyph: title.slice(0, 1),
+      c1: '#33263A', c2: '#6B4A72',
+      url: qaLink(qaIndex),
+      state: 'ok',
+      checked: '刚刚',
+      alts: []
+    });
+    animeDay = qaDraft.day;
+    renderAnime();
+    closeSheets();
+    toast('已加入追番：' + title);
+    return;
+  }
+
+  const it = ANIME.find(a => a.id === qaPick);
+  if (!it){ toast('先选一部番'); return; }
+
+  const url = qaLink(qaIndex);
+  if (it.url === url){ toast('「' + it.title + '」已经在用这条链接'); closeSheets(); return; }
+  if (it.url) it.alts.unshift(it.url);
+  it.alts = [...new Set(it.alts)].filter(u => u !== url);
+  it.url = url;
+  it.site = '哔哩哔哩';
+  it.state = 'ok';
+  it.checked = '刚刚';
+  renderAnime();
+  closeSheets();
+  toast('「' + it.title + '」的链接已更新');
+};
+
+$('#btnShowFinished').onclick = () => {
+  animeShowFinished = !animeShowFinished;
+  renderAnime();
+  toast(animeShowFinished ? '显示已完结' : '隐藏已完结');
+};
+$('#btnAnimeAdd').onclick = () => toast('添加番剧：贴播放页链接可自动抓标题与封面（App 已实现）');
+$('#btnAnimeManage').onclick = () => toast('管理页：连载 / 已完结分组 · 批量检测 · 备份导入导出（App 已实现）');
+
+/* ================= 视图切换 ================= */
+function showView(name){
+  state.view = name;
+  $('#viewFeed').classList.toggle('hidden', name !== 'feed');
+  $('#viewAnime').classList.toggle('hidden', name !== 'anime');
+  $('#viewSearch').classList.toggle('hidden', name !== 'search');
+  $('#viewProfile').classList.toggle('hidden', name !== 'profile');
+  $('#viewDetail').classList.toggle('hidden', name !== 'detail');
+  if (name === 'feed') renderFeed();
+  if (name === 'anime') renderAnime();
+  if (name === 'detail') $('#detailScroll').scrollTop = 0;
+}
+
+/* ================= 弹层 ================= */
+function openSheet(id){
+  $('#mask').classList.add('on');
+  $('#' + id).classList.add('on');
+}
+function closeSheets(){
+  $('#mask').classList.remove('on');
+  $$('.sheet').forEach(s => s.classList.remove('on'));
+}
+$('#mask').onclick = closeSheets;
+$$('[data-close]').forEach(b => b.onclick = closeSheets);
+
+let dragId = null;
+
+// 分组排序：拖动 / 上移下移，第一行即「打开 App 的默认分组」
+function renderGroups(){
+  $('#groupList').innerHTML = groupOrder.map((id, i) => {
+    const g = GROUP_BY_ID[id];
+    return `<div class="srow" draggable="true" data-g="${id}">
+      <div class="hd">⠿</div>
+      <div class="idx">${i + 1}</div>
+      <div class="nm">${esc(g.name)}${i === 0 ? '<span class="def">默认首页</span>' : ''}</div>
+      <div class="cnt">${g.cnt} 位</div>
+      <div class="mv">
+        <button draggable="false" data-act="up" ${i === 0 ? 'disabled' : ''}>↑</button>
+        <button draggable="false" data-act="down" ${i === groupOrder.length - 1 ? 'disabled' : ''}>↓</button>
+      </div>
+    </div>`;
+  }).join('');
+
+  $$('#groupList .srow').forEach(row => {
+    row.onclick = e => {
+      const btn = e.target.closest('button[data-act]');
+      if (!btn) return;
+      const i = groupOrder.indexOf(row.dataset.g);
+      const to = btn.dataset.act === 'up' ? i - 1 : i + 1;
+      if (to < 0 || to >= groupOrder.length) return;
+      groupOrder.splice(i, 1);
+      groupOrder.splice(to, 0, row.dataset.g);
+      renderGroups();
+    };
+    row.ondragstart = e => {
+      dragId = row.dataset.g;
+      row.classList.add('dragging');
+      e.dataTransfer.effectAllowed = 'move';
+      try { e.dataTransfer.setData('text/plain', dragId); } catch (err) {}
+    };
+    row.ondragend = () => {
+      dragId = null;
+      $$('#groupList .srow').forEach(r => r.classList.remove('dragging', 'over'));
+    };
+    row.ondragover = e => { if (!dragId) return; e.preventDefault(); row.classList.add('over'); };
+    row.ondragleave = () => row.classList.remove('over');
+    row.ondrop = e => {
+      e.preventDefault();
+      row.classList.remove('over');
+      const from = groupOrder.indexOf(dragId);
+      const to = groupOrder.indexOf(row.dataset.g);
+      if (from < 0 || to < 0 || from === to) return;
+      groupOrder.splice(from, 1);
+      groupOrder.splice(to, 0, dragId);
+      renderGroups();
+    };
+  });
+}
+
+$('#btnSaveGroup').onclick = () => {
+  try { localStorage.setItem(ORDER_KEY, JSON.stringify(groupOrder)); } catch (e) {}
+  state.group = groupOrder[0];
+  const rv = $('#rowGroupVal'); if (rv) rv.textContent = '默认：' + GROUP_BY_ID[groupOrder[0]].short;
+  closeSheets();
+  state.feed = 'skeleton';
+  renderFeed();
+  setTimeout(() => {
+    state.feed = 'normal';
+    renderFeed();
+    toast(`顺序已保存 · 默认进入「${GROUP_BY_ID[state.group].short}」`);
+  }, 1000);
+};
+
+/* ================= 交互绑定 ================= */
+$('#chips').addEventListener('click', e => {
+  const chip = e.target.closest('.chip');
+  if (!chip) return;
+  if (chip.dataset.chip === '__sort'){ openSheet('sheetGroup'); renderGroups(); return; }
+  state.group = chip.dataset.chip;
+  state.feed = 'normal';
+  renderFeed();
+  $('#feedScroll').scrollTop = 0;
+});
+
+$('#btnRefresh').onclick = () => {
+  if (state.feed === 'guest'){ openSheet('sheetLogin'); return; }
+  const pool = $('#feedInner');
+  pool.style.transition = 'opacity .18s';
+  pool.style.opacity = '0';
+  setTimeout(() => {
+    state.feed = 'normal';
+    // 打散
+    VIDEOS.sort(() => Math.random() - 0.5);
+    renderFeed();
+    pool.style.opacity = '1';
+    toast('已补 6 位 UP 主 · 重排完成');
+  }, 190);
+};
+
+$('#btnFilter').onclick = () => { openSheet('sheetGroup'); renderGroups(); };
+$('#rowGroup').onclick = () => { openSheet('sheetGroup'); renderGroups(); };
+
+// 左上角头像 / 昵称 → 直接进「我的」页
+$('#meBlock').onclick = () => showView('profile');
+
+// 账号卡 / 「切换账号」行 → 账号列表
+function openAccounts(){ renderMe(); renderAccounts(); openSheet('sheetAccounts'); }
+$('#pCard').onclick = () => { if (accounts.length) openAccounts(); else openSheet('sheetLogin'); };
+$('#rowAccounts').onclick = openAccounts;
+
+// 添加账号：不动现有账号，登录成功后追加一份凭证
+$('#accAdd').onclick = () => {
+  if (!ACCOUNT_POOL.some(a => !accounts.some(x => x.mid === a.mid))){
+    toast('演示最多 3 个账号');
+    return;
+  }
+  closeSheets();
+  setTimeout(() => openSheet('sheetLogin'), 160);
+};
+
+// 登录成功：追加账号并切过去，原有账号保留
+$('#btnFakeLogin').onclick = () => {
+  closeSheets();
+  const next = ACCOUNT_POOL.find(a => !accounts.some(x => x.mid === a.mid)) || accounts[0];
+  if (!accounts.some(x => x.mid === next.mid)) accounts.push(next);
+  activeMid = next.mid;
+  renderMe();
+  state.feed = 'skeleton';
+  showView('feed');
+  setTimeout(() => {
+    state.feed = 'normal';
+    renderFeed();
+    toast(`已登录「${next.name}」· 原有账号登录态保留`);
+  }, 1200);
+};
+
+$('#btnBack').onclick = () => showView('feed');
+$('#btnMore').onclick = () => toast('不感兴趣 · 屏蔽该 UP · 稍后看');
+$('#btnOpenBili').onclick = () => toast('将调起 B 站 App 打开该视频');
+$('#btnTrack').onclick = () => openQuickAdd(detailIndex);
+$('#btnLike').onclick = () => toast('已点赞（需 bili_jct 签名，MVP 暂不做写操作）');
+
+$$('.tab').forEach(t => t.onclick = () => showView(t.dataset.tab));
+
+$$('[data-state]').forEach(b => b.onclick = () => {
+  $$('[data-state]').forEach(x => x.classList.remove('active'));
+  b.classList.add('active');
+  state.feed = b.dataset.state;
+  showView('feed');
+});
+
+$$('[data-new]').forEach(b => b.onclick = () => {
+  $$('[data-new]').forEach(x => x.classList.remove('active'));
+  b.classList.add('active');
+  newWindow = b.dataset.new === 'today' ? 'today' : Number(b.dataset.new);
+  state.feed = 'normal';
+  showView('feed');
+  toast(newWindow === 'today' ? 'NEW = 今天 0 点后发布' : 'NEW = 近 ' + newWindow + ' 小时发布');
+});
+
+$('#jumpAnime').onclick = () => showView('anime');
+$('#jumpTrack').onclick = () => { openDetail(0); openQuickAdd(0); };
+$('#toggleAuto').onclick = () => {
+  animeAuto = !animeAuto;
+  $('#toggleAuto').classList.toggle('active', animeAuto);
+  $('#toggleAuto').textContent = '自动 +1：' + (animeAuto ? '开' : '关');
+  renderAnime();
+  toast(animeAuto ? '已开启：每过一整周自动 +1 集' : '已关闭：只认手填的集数');
+};
+
+let toastTimer = null;
+function toast(msg){
+  const t = $('#toast');
+  t.textContent = msg;
+  t.classList.add('on');
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => t.classList.remove('on'), 1900);
+}
+
+/* ================= 启动 ================= */
+$('#protoKicker').textContent = 'Prototype · ' + PROTO_VERSION;
+$('#verNow').textContent = '当前 ' + PROTO_VERSION;
+document.title = 'FavouriteBilibili · 原型 ' + PROTO_VERSION;
+
+renderMe();
+renderFeed();
+renderAnime();
+
+// 直接用 index.html#anime / #link / #track 打开对应演示，方便分享某一张界面
+if (location.hash === '#anime') showView('anime');
+if (location.hash === '#link'){
+  showView('anime');
+  openLinkSheet(ANIME.find(a => a.id === 'a2'));
+}
+if (location.hash === '#track'){
+  openDetail(0);
+  openQuickAdd(0);
+}
+if (location.hash === '#track-update'){
+  openDetail(0);
+  openQuickAdd(0);
+  qaMode = 'update';
+  qaPick = ANIME[0].id;
+  renderQuickAdd();
+  revealPick();
+}
+</script>
+</body>
+</html>

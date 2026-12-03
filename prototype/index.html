@@ -3,7 +3,7 @@
 <head>
 <meta charset="UTF-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-<title>FavouriteBilibili · 原型 v0.4</title>
+<title>FavouriteBilibili · 原型 v0.5</title>
 <style>
   :root{
     --bg:#0A0B0E;
@@ -601,6 +601,28 @@
   }
   .warn b{color:#FFD37A}
 
+  /* ---------------- 缓存管理页 ---------------- */
+  .page-head{display:flex;align-items:center;gap:10px;padding:4px 14px 12px}
+  .back-btn{
+    width:30px;height:30px;border-radius:50%;display:grid;place-items:center;flex:0 0 30px;
+    background:rgba(255,255,255,.06);border:1px solid var(--line);color:var(--text);font-size:15px;cursor:pointer;
+  }
+  .page-head h1{font-size:16px;margin:0}
+  .page-head .sub{font-size:10.5px;color:var(--text-3);margin-top:2px}
+  .sec-t{font-size:10px;font-weight:700;color:var(--text-3);letter-spacing:.09em;padding:16px 6px 8px}
+  .sec-note{font-size:10.5px;color:var(--text-3);line-height:1.75;padding:7px 6px 0}
+  .cache-ov{display:grid;grid-template-columns:1fr 1fr;gap:10px}
+  .cache-ov .kv{background:var(--panel);border:1px solid rgba(255,255,255,.05);border-radius:12px;padding:11px 13px}
+  .cache-ov .kv .k{font-size:10.5px;color:var(--text-3)}
+  .cache-ov .kv .v{font-size:15.5px;font-weight:700;margin-top:3px;letter-spacing:.2px}
+  .row.danger .lbl{color:#FF8D8D}
+  .list.plain .row{padding-left:15px}
+  .list.plain .row + .row::before{left:0}
+  .row .lbl .sub2{font-size:10px;color:var(--text-3);font-weight:400;margin-top:3px}
+  .loadmore{display:flex;align-items:center;justify-content:center;gap:8px;padding:18px 0 96px;font-size:10.5px;color:var(--text-3)}
+  .spin{width:12px;height:12px;border-radius:50%;border:1.5px solid rgba(255,255,255,.16);border-top-color:var(--pink);animation:sp .8s linear infinite}
+  @keyframes sp{to{transform:rotate(360deg)}}
+
   @media (max-width:1080px){
     body{flex-direction:column;align-items:center;gap:34px;padding:26px 18px 60px}
     .device-wrap{position:static;transform:scale(.9);transform-origin:top center;margin-bottom:-70px}
@@ -710,18 +732,18 @@
             <div class="stats">
               <div class="stat"><div class="n" id="statFollow">86</div><div class="l">关注</div></div>
               <div class="stat"><div class="n">12</div><div class="l">本次 UP</div></div>
-              <div class="stat"><div class="n">128</div><div class="l">缓存视频</div></div>
-              <div class="stat"><div class="n">6h</div><div class="l">缓存时效</div></div>
+              <div class="stat"><div class="n" id="statCacheN">98</div><div class="l">缓存视频</div></div>
+              <div class="stat"><div class="n">12h</div><div class="l">缓存时效</div></div>
             </div>
           </div>
           <div class="list">
             <div class="row" id="rowAccounts"><div class="ico">⇄</div><div class="lbl">切换账号</div><div class="val" id="rowAccVal">2 个账号</div><div class="arrow">›</div></div>
             <div class="row" id="rowGroup"><div class="ico">☰</div><div class="lbl">分组与排序</div><div class="val" id="rowGroupVal">默认：口语</div><div class="arrow">›</div></div>
-            <div class="row"><div class="ico">↻</div><div class="lbl">刷新策略</div><div class="val">每次最多 6 位 UP</div><div class="arrow">›</div></div>
+            <div class="row"><div class="ico">↻</div><div class="lbl">刷新策略</div><div class="val">每页 12 条 · 每 UP 12 小时</div><div class="arrow">›</div></div>
             <div class="row"><div class="ico">◐</div><div class="lbl">外观</div><div class="val">跟随系统</div><div class="arrow">›</div></div>
           </div>
           <div class="list">
-            <div class="row"><div class="ico">⌫</div><div class="lbl">清空投稿缓存</div><div class="val">24.6 MB</div><div class="arrow">›</div></div>
+            <div class="row" id="rowCache"><div class="ico">▤</div><div class="lbl">缓存管理</div><div class="val" id="rowCacheVal">98 条 · 12.1 MB</div><div class="arrow">›</div></div>
             <div class="row"><div class="ico">ⓘ</div><div class="lbl">关于</div><div class="val">v1.0.0 (2)</div><div class="arrow">›</div></div>
           </div>
           <div style="padding:0 16px 40px">
@@ -734,6 +756,24 @@
           <div class="tab" data-tab="anime"><svg viewBox="0 0 24 24"><rect x="3" y="5" width="18" height="16" rx="3"/><path d="M8 3v4M16 3v4M3 10h18"/></svg><span>追番</span></div>
           <div class="tab" data-tab="search"><svg viewBox="0 0 24 24"><circle cx="11" cy="11" r="7"/><path d="m16.5 16.5 4 4"/></svg><span>搜索</span></div>
           <div class="tab active" data-tab="profile"><svg viewBox="0 0 24 24"><circle cx="12" cy="8" r="4"/><path d="M4.5 21c0-4.1 3.4-6.5 7.5-6.5s7.5 2.4 7.5 6.5"/></svg><span>我的</span></div>
+        </div>
+      </div>
+
+      <!-- ============ 缓存管理 ============ -->
+      <div class="view hidden" id="viewCache">
+        <div class="statusbar">
+          <span>9:41</span>
+          <span class="right"><span class="sig"><i></i><i></i><i></i><i></i></span><span class="wifi"></span><span class="bat"></span></span>
+        </div>
+        <div class="page-head">
+          <div class="back-btn" id="btnCacheBack">‹</div>
+          <div>
+            <h1>缓存管理</h1>
+            <div class="sub">卡片信息与封面 · 不含视频文件</div>
+          </div>
+        </div>
+        <div class="scroll" id="cacheScroll">
+          <div style="padding:0 16px 44px" id="cacheBody"></div>
         </div>
       </div>
 
@@ -862,6 +902,17 @@
         </div>
       </div>
 
+      <!-- 清理确认 sheet -->
+      <div class="sheet" id="sheetPurge">
+        <div class="grab"></div>
+        <h3 id="purgeTitle">确认清理</h3>
+        <div class="desc" id="purgeDesc"></div>
+        <div class="sheet-foot">
+          <button class="btn ghost" style="flex:1" data-close>取消</button>
+          <button class="btn" style="flex:1.4" id="purgeConfirm">清理</button>
+        </div>
+      </div>
+
       <div class="toast" id="toast"></div>
       <div class="homebar"></div>
     </div>
@@ -870,7 +921,7 @@
 
 <!-- ============ 说明面板 ============ -->
 <div class="side">
-  <div class="kicker" id="protoKicker">Prototype · v0.3</div>
+  <div class="kicker" id="protoKicker">Prototype · v0.5</div>
   <h2>首页 = 关注 UP 的<br/>视频瀑布流</h2>
   <p class="lead">
     移植 resource-hub 已验证的链路：应用内登录抓 cookie → nav 校验 → 关注分组 → 按 UP 拉最新投稿 →
@@ -907,6 +958,21 @@
   </div>
 
   <div class="block">
+    <div class="block-t">分页与缓存（新增）</div>
+    <div class="states">
+      <button class="state-btn" id="jumpCache">跳到缓存管理</button>
+      <button class="state-btn" id="resetPage">重置分页</button>
+    </div>
+    <ul class="tips" style="margin-top:12px">
+      <li>首页每页 <b>12 条</b>，滑到底自动续页；把滚动条往下拖就能看到「正在加载更多」</li>
+      <li><b>切分组不再清掉别的分组缓存</b> —— 之前每轮拉完只留当前分组的人，切回去又得重拉</li>
+      <li>续页先用本地池子里已有的内容，池子不够才补最多 6 位 UP</li>
+      <li>界面上<b>不标「已缓存」</b>：播放一定走官方播放器，标了反而让人以为能离线看</li>
+      <li>缓存管理：按来源（关注流 / 追番 / 搜索）或按日期清，还能设保留策略</li>
+    </ul>
+  </div>
+
+  <div class="block">
     <div class="block-t">切换页面状态</div>
     <div class="states">
       <button class="state-btn active" data-state="normal">正常</button>
@@ -933,7 +999,7 @@
       <div class="step"><div class="no">2</div><div><div class="tt">nav 校验 + 取 wbi_img</div><div class="dd">isLogin 为真才算登录；wbi_img 用于签名</div></div></div>
       <div class="step"><div class="no">3</div><div><div class="tt">关注分组 → 成员列表</div><div class="dd">/x/relation/tags · /x/relation/tag?tagid=</div></div></div>
       <div class="step"><div class="no">4</div><div><div class="tt">逐 UP 拉最新投稿（WBI 签名）</div><div class="dd">/x/space/wbi/arc/search · 每 UP 8 条 · 12h 缓存</div></div></div>
-      <div class="step"><div class="no">5</div><div><div class="tt">池化 → 打散 → 双列瀑布流</div><div class="dd">去重 + 已看降权 + 每批 36 张</div></div></div>
+      <div class="step"><div class="no">5</div><div><div class="tt">池化 → 按日期游标分页</div><div class="dd">去重后按 (pubdate, bvid) 往下切，每页 12 条，池子不够再补 6 位 UP</div></div></div>
     </div>
   </div>
 
@@ -945,6 +1011,8 @@
       <li>排第一的分组 = 打开 App 的默认页，顺序写进本地存储</li>
       <li>点左上角头像 → 进「我的」页（切换账号 / 退出登录）</li>
       <li>点卡片 → 详情页；右上 ↻ → 补 6 位 UP 并重排</li>
+      <li>首页滑到底 → 自动续下一批 12 条，到底显示「没有更多了」</li>
+      <li>「我的 → 缓存管理」→ 按来源 / 按日期清，点保留策略那几行可切换天数</li>
       <li>切换账号不重新扫码：每个账号一份凭证，原账号登录态保留</li>
       <li>状态按钮 → 五种首屏形态</li>
     </ul>
@@ -953,7 +1021,8 @@
   <div class="block">
     <div class="block-t">版本与存档</div>
     <div class="states">
-      <span class="state-btn active" style="cursor:default" id="verNow">当前 v0.4</span>
+      <span class="state-btn active" style="cursor:default" id="verNow">当前 v0.5</span>
+      <a class="state-btn" style="text-decoration:none" href="dist/v0.4/index.html" target="_blank">v0.4 存档 ↗</a>
       <a class="state-btn" style="text-decoration:none" href="dist/v0.3/index.html" target="_blank">v0.3 存档 ↗</a>
       <a class="state-btn" style="text-decoration:none" href="dist/v0.2/index.html" target="_blank">v0.2 存档 ↗</a>
     </div>
@@ -972,8 +1041,8 @@
 <script>
 /* ================= 版本 ================= */
 // 改版本时同步：这里、<title>、右侧「当前 vX.Y」按钮，然后把旧版存档到 dist/<版本>/
-const PROTO_VERSION = 'v0.4';
-const PROTO_DATE = '2026-12-02';
+const PROTO_VERSION = 'v0.5';
+const PROTO_DATE = '2026-12-03';
 
 /* ================= 数据 ================= */
 // g = 该 UP 所属的关注分组（真实场景由 /x/relation/tag 返回，这里写死演示）
@@ -1009,7 +1078,23 @@ const VIDEOS = [
   { t:'餐厅点单全流程，跟着念 20 句就够用', up:2, ratio:1.12, dur:'13:28', views:'33.8万', h:88,  cat:'情景' },
   { t:'这几个音中国人几乎都发错：θ / ð / r / l', up:1, ratio:0.72, dur:'07:45', views:'98.2万', h:29, cat:'发音' },
   { t:'把一段 BBC 精听 5 遍，我的笔记长这样', up:3, ratio:1.36, dur:'16:19', views:'64.5万', h:150, cat:'精听' },
-  { t:'商务邮件里最容易被误用的 10 个表达', up:6, ratio:0.95, dur:'10:08', views:'287万', h:110, cat:'语法' }
+  { t:'商务邮件里最容易被误用的 10 个表达', up:6, ratio:0.95, dur:'10:08', views:'287万', h:110, cat:'语法' },
+  { t:'一句 "how are you" 有 6 种读法，场景不同读法不同', up:0, ratio:1.22, dur:'09:58', views:'71.4万', h:18, cat:'口语' },
+  { t:'把 TED 演讲拆成 30 个意群，听力会突然变简单', up:3, ratio:0.84, dur:'19:33', views:'52.9万', h:40, cat:'精听' },
+  { t:'发音纠正：这 5 个单词我念错了整整十年', up:1, ratio:1.4, dur:'06:41', views:'139万', h:70, cat:'发音' },
+  { t:'不背模板也能写邮件：三段式结构讲清楚', up:6, ratio:0.92, dur:'12:55', views:'46.8万', h:12, cat:'语法' },
+  { t:'影子跟读进阶：怎么跟到「同步」而不是「复读」', up:2, ratio:1.18, dur:'22:07', views:'28.3万', h:100, cat:'跟读' },
+  { t:'为什么你的 th 总是像 s：舌位一次讲透', up:4, ratio:0.76, dur:'05:29', views:'187万', h:55, cat:'发音' },
+  { t:'每天 10 分钟精听 BBC，第 30 天的笔记', up:5, ratio:1.32, dur:'14:48', views:'63.1万', h:9, cat:'精听' },
+  { t:'词根词缀不是玄学：拿 20 个高频词验证一遍', up:10, ratio:0.88, dur:'16:04', views:'39.6万', h:36, cat:'词汇' },
+  { t:'咖啡店点单：从进门到结账的 18 句', up:8, ratio:1.1, dur:'08:52', views:'92.7万', h:64, cat:'情景' },
+  { t:'连读弱读爆破：一整段新闻逐句拆给你听', up:3, ratio:1.26, dur:'25:16', views:'118万', h:20, cat:'听力' },
+  { t:'面试被问 weakness，这样回答不踩坑', up:11, ratio:0.8, dur:'11:39', views:'74.2万', h:46, cat:'情景' },
+  { t:'语法速查：一张图看懂 12 个时态', up:9, ratio:1.44, dur:'18:20', views:'206万', h:132, cat:'语法' },
+  { t:'反复听同一段材料，比听十段新材料有用', up:7, ratio:0.94, dur:'13:07', views:'55.4万', h:80, cat:'听力' },
+  { t:'口语练习的 3 个反直觉结论（附练习表）', up:0, ratio:1.16, dur:'20:38', views:'47.9万', h:5, cat:'口语' },
+  { t:'学了很久还是开不了口？先检查这 3 个前提', up:8, ratio:1.08, dur:'15:12', views:'61.2万', h:2, cat:'口语' },
+  { t:'跟读素材怎么选：速度、口音、长度三个标准', up:0, ratio:0.86, dur:'10:44', views:'38.5万', h:27, cat:'跟读' }
 ];
 
 // 发布时间由「距今小时数」算出，NEW 判定实时计算（不是写死的布尔值）
@@ -1062,11 +1147,15 @@ function loadOrder(){
 let groupOrder = loadOrder();
 
 /* ================= 状态 ================= */
+const PAGE = 12;   // 每页 12 条，滑到底续页
+
 let state = {
   tab:'feed',
   view:'feed',
   feed:'normal',      // normal | skeleton | guest | empty | risk
-  group: groupOrder[0] // 当前 tab = 打开 App 时默认第一个分组
+  group: groupOrder[0], // 当前 tab = 打开 App 时默认第一个分组
+  shown: PAGE,        // 当前已加载到第几条
+  loadingMore: false
 };
 
 // 多账号：每个账号一份独立凭证（SESSDATA / bili_jct / DedeUserID / buvid3），
@@ -1299,12 +1388,12 @@ function renderFeed(){
   }
 
   if (state.feed === 'risk'){
-    meta.innerHTML = `<span style="color:#F0553C">●</span> -352 风控校验失败 · 已退回本地缓存`;
+    meta.innerHTML = `<span style="color:#F0553C">●</span> -352 风控校验失败 · 先用上次的结果兜底`;
     const pool = VIDEOS.slice(0, 8);
     inner.innerHTML = `
       <div style="margin:0 4px 12px;padding:11px 13px;border-radius:12px;background:rgba(240,181,41,.09);
         border:1px solid rgba(240,181,41,.28);font-size:11.5px;line-height:1.75;color:#E7D3A5">
-        请求太快被风控了。列表已用 <b>6 小时前</b>的缓存兜底，等一分钟再刷新会更完整。
+        请求太快被风控了。列表还是 <b>6 小时前</b>那次的结果，等一分钟再刷新会更完整。
       </div>
       <div class="waterfall" style="padding:0 0 20px">${twoCols(pool)}</div>`;
     bindCards();
@@ -1312,18 +1401,22 @@ function renderFeed(){
   }
 
   if (state.feed === 'skeleton'){
-    meta.innerHTML = `<span class="live-dot"></span> 第 1 / 3 批 · 已缓存 96 条`;
+    meta.innerHTML = `<span class="live-dot"></span> 正在补第 1 批 · 最多 6 位 UP`;
     inner.innerHTML = `<div class="waterfall" style="padding:2px 0 20px">${skelCols()}</div>`;
     return;
   }
 
-  // 正常
+  // 正常：只渲染已加载的部分，滑到底再续
   const pool = videosOf(state.group);
-  const ups = new Set(pool.map(v => v.up)).size;
-  const newCount = pool.filter(isNew).length;
-  meta.innerHTML = `<span class="live-dot"></span> 共 <b>${pool.length}</b> 条${newCount ? ` · <b>${newCount}</b> 条带 NEW` : ''} · 更新于 3 分钟前`;
-  inner.innerHTML = `<div class="waterfall" style="padding:2px 0 20px">${twoCols(pool)}</div>
-    <div style="text-align:center;font-size:10.5px;color:var(--text-3);padding:0 0 90px">已经到底了</div>`;
+  const shown = pool.slice(0, state.shown);
+  const ups = new Set(shown.map(v => v.up)).size;
+  const newCount = shown.filter(isNew).length;
+  const hasMore = state.shown < pool.length;
+  meta.innerHTML = `<span class="live-dot"></span> 已加载 <b>${shown.length}</b> 条${newCount ? ` · <b>${newCount}</b> 条 NEW` : ''} · ${ups} 位 UP · 更新于 3 分钟前`;
+  inner.innerHTML = `<div class="waterfall" style="padding:2px 0 0">${twoCols(shown)}</div>
+    <div class="loadmore">${state.loadingMore
+      ? '<span class="spin"></span> 正在加载更多…'
+      : hasMore ? '继续下滑加载更多' : '没有更多了 · 共 ' + pool.length + ' 条'}</div>`;
   bindCards();
 }
 
@@ -1945,6 +2038,240 @@ $('#btnShowFinished').onclick = () => {
 $('#btnAnimeAdd').onclick = () => toast('添加番剧：贴播放页链接可自动抓标题与封面（App 已实现）');
 $('#btnAnimeManage').onclick = () => toast('管理页：连载 / 已完结分组 · 批量检测 · 备份导入导出（App 已实现）');
 
+
+/* ================= 缓存管理 ================= */
+// 数字是示意：真实实现里「按来源」的条数可以重叠（同一条视频既在关注流又进了追番），
+// 所以这里让三个来源之和等于总数，避免原型看起来自相矛盾。
+const CACHE = {
+  sources: { feed: 62, anime: 21, search: 15 },
+  detail: 94,
+  metaBytes: 318 * 1024,
+  coverBytes: 11.8 * 1024 * 1024,
+  policy: { on: true, feed: 0, anime: 3, search: 1 },
+  listUps: 47,
+  ages: { 1: 9, 3: 21, 7: 40, 30: 74 }
+};
+const SRC_META = {
+  feed:   { name: '关注流', desc: '关注 UP 的投稿，默认长期保留' },
+  anime:  { name: '追番', desc: '追番条目，看过一次基本不再看，默认 3 天' },
+  search: { name: '搜索', desc: '临时搜到的视频，默认 1 天' }
+};
+const DAY_OPTIONS = [0, 30, 7, 3, 1];   // 点一下按「永久 → 30 → 7 → 3 → 1」轮换
+const dayText = d => (d <= 0 ? '永久' : d + ' 天');
+const sizeText = n => (n < 1024 * 1024 ? Math.round(n / 1024) + ' KB' : (n / 1024 / 1024).toFixed(1) + ' MB');
+
+function cacheTotal(){ return CACHE.sources.feed + CACHE.sources.anime + CACHE.sources.search; }
+function ageCount(d){ return Math.min(CACHE.ages[d], cacheTotal()); }
+
+// 统一收尾：条数变了就按比例缩占用和「按日期」的分布，避免清完还挂着一堆数字
+function afterRemove(prevTotal){
+  CACHE.detail = Math.min(CACHE.detail, cacheTotal());
+  const ratio = prevTotal > 0 ? cacheTotal() / prevTotal : 0;
+  CACHE.metaBytes = Math.round(CACHE.metaBytes * ratio);
+  CACHE.coverBytes = Math.round(CACHE.coverBytes * ratio);
+  [1, 3, 7, 30].forEach(d => { CACHE.ages[d] = Math.round(CACHE.ages[d] * ratio); });
+}
+
+// 按比例扣减（按日期清理 / 全部清理用）
+function removeCache(n){
+  const prev = cacheTotal();
+  if (prev <= 0) return 0;
+  n = Math.min(n, prev);
+  let left = n;
+  const keys = ['feed', 'anime', 'search'];
+  keys.forEach((k, i) => {
+    const share = i === keys.length - 1 ? left : Math.round(n * CACHE.sources[k] / prev);
+    const take = Math.max(0, Math.min(CACHE.sources[k], share));
+    CACHE.sources[k] -= take;
+    left -= take;
+  });
+  CACHE.detail = Math.max(0, CACHE.detail - n);
+  afterRemove(prev);
+  return n;
+}
+
+// 只清某一个来源：条数直接归零，不能按比例分摊（否则会重复扣减其他来源）
+function removeSource(k){
+  const prev = cacheTotal();
+  const n = CACHE.sources[k];
+  if (!n) return 0;
+  CACHE.sources[k] = 0;
+  CACHE.detail = Math.max(0, CACHE.detail - n);
+  afterRemove(prev);
+  return n;
+}
+
+function syncCacheLabel(){
+  const v = $('#rowCacheVal');
+  if (v) v.textContent = cacheTotal() + ' 条 · ' + sizeText(CACHE.metaBytes + CACHE.coverBytes);
+  const n = $('#statCacheN');
+  if (n) n.textContent = cacheTotal();
+}
+
+function renderCache(){
+  syncCacheLabel();
+  const total = cacheTotal();
+  const box = $('#cacheBody');
+  if (!box) return;
+
+  const srcRows = ['feed', 'anime', 'search'].map(k => {
+    const m = SRC_META[k];
+    return `<div class="row" data-act="src" data-src="${k}">
+      <div class="lbl">${m.name}<div class="sub2">${m.desc}</div></div>
+      <div class="val">${CACHE.sources[k]} 条</div>
+      <div class="arrow">›</div>
+    </div>`;
+  }).join('');
+
+  const dateRows = [1, 3, 7, 30].map(d => `
+    <div class="row" data-act="date" data-days="${d}">
+      <div class="lbl">清理 ${d} 天前打开过的</div>
+      <div class="val">${ageCount(d)} 条</div>
+      <div class="arrow">›</div>
+    </div>`).join('');
+
+  const retRows = ['feed', 'anime', 'search'].map(k => `
+    <div class="row" data-act="ret" data-src="${k}">
+      <div class="lbl">${SRC_META[k].name}保留</div>
+      <div class="val">${dayText(CACHE.policy[k])}</div>
+      <div class="arrow">›</div>
+    </div>`).join('');
+
+  box.innerHTML = `
+    <div class="cache-ov">
+      <div class="kv"><div class="k">已缓存视频</div><div class="v">${total} 条</div></div>
+      <div class="kv"><div class="k">含详情</div><div class="v">${CACHE.detail} 条</div></div>
+      <div class="kv"><div class="k">信息占用</div><div class="v">${sizeText(CACHE.metaBytes)}</div></div>
+      <div class="kv"><div class="k">封面占用</div><div class="v">${sizeText(CACHE.coverBytes)}</div></div>
+    </div>
+    <div class="sec-note">缓存的是卡片信息、简介和封面，<b>不含视频文件</b> —— 播放仍走官方播放器，需要联网。</div>
+
+    <div class="sec-t">按来源清理</div>
+    <div class="list plain">${srcRows}</div>
+    <div class="sec-note">一条视频若同时属于多个来源（先刷到又在追番里打开），只摘掉这个来源标记，不会被整条删掉。</div>
+
+    <div class="sec-t">按日期清理</div>
+    <div class="list plain">${dateRows}</div>
+    <div class="sec-note">按「最后一次打开这条视频」的时间算，不是发布时间。</div>
+
+    <div class="sec-t">保留策略</div>
+    <div class="list plain">
+      <div class="row" data-act="policy">
+        <div class="lbl">自动清理</div>
+        <div class="val">${CACHE.policy.on ? '开' : '关'}</div>
+        <div class="arrow">›</div>
+      </div>
+      ${retRows}
+    </div>
+    <div class="sec-note">开启后每次进入本页会按上面的天数清掉过期条目。关注流默认永久；追番 3 天、搜索 1 天 —— 这两类大多看过一次就不再翻。<b>上面三行点一下可切换天数。</b></div>
+
+    <div class="sec-t">列表缓存</div>
+    <div class="list plain">
+      <div class="row" style="cursor:default">
+        <div class="lbl">关注流列表</div>
+        <div class="val">${CACHE.listUps} 位 UP</div>
+      </div>
+      <div class="row danger" data-act="list">
+        <div class="lbl">清空关注流列表缓存</div>
+      </div>
+    </div>
+    <div class="sec-note">列表缓存和上面的视频信息是两套数据。清空后下次进首页要重新逐位拉取，首屏会慢一次。</div>
+
+    <div class="list plain" style="margin-top:18px">
+      <div class="row danger" data-act="all">
+        <div class="lbl">清空全部缓存</div>
+      </div>
+    </div>
+    <div class="sec-note">不影响登录态，也不影响追番列表本身。</div>
+  `;
+}
+
+let pendingPurge = null;
+function askPurge(title, desc, fn){
+  pendingPurge = fn;
+  $('#purgeTitle').textContent = title;
+  $('#purgeDesc').textContent = desc;
+  openSheet('sheetPurge');
+}
+
+$('#purgeConfirm').onclick = () => {
+  const fn = pendingPurge;
+  pendingPurge = null;
+  closeSheets();
+  if (fn) fn();
+};
+
+$('#cacheBody').addEventListener('click', e => {
+  const el = e.target.closest('[data-act]');
+  if (!el) return;
+  const act = el.dataset.act;
+
+  if (act === 'src'){
+    const k = el.dataset.src;
+    const n = CACHE.sources[k];
+    if (!n) { toast('这个来源没有可清理的内容'); return; }
+    askPurge(`清理「${SRC_META[k].name}」缓存？`, `会删掉仅属于该来源的 ${n} 条信息与封面，同时归属别的来源的会保留。`, () => {
+      removeSource(k);
+      renderCache();
+      toast(`已清理 ${n} 条${SRC_META[k].name}缓存`);
+    });
+    return;
+  }
+
+  if (act === 'date'){
+    const d = Number(el.dataset.days);
+    const keys = [1, 3, 7, 30].filter(k => k >= d);
+    const n = keys.reduce((a, k) => a + ageCount(k), 0);
+    if (!n) { toast('这个时间段没有可清理的内容'); return; }
+    askPurge(`清理 ${d} 天前的内容？`, `会删掉最后打开时间早于 ${d} 天前的 ${n} 条视频信息与封面。`, () => {
+      keys.forEach(k => { CACHE.ages[k] = 0; });
+      removeCache(n);
+      renderCache();
+      toast(`已清理 ${n} 条`);
+    });
+    return;
+  }
+
+  if (act === 'policy'){
+    CACHE.policy.on = !CACHE.policy.on;
+    renderCache();
+    toast(CACHE.policy.on ? '已开启自动清理' : '已关闭自动清理');
+    return;
+  }
+
+  if (act === 'ret'){
+    const k = el.dataset.src;
+    if (!CACHE.policy.on){ toast('先打开「自动清理」'); return; }
+    const i = DAY_OPTIONS.indexOf(CACHE.policy[k]);
+    CACHE.policy[k] = DAY_OPTIONS[(i + 1) % DAY_OPTIONS.length];
+    renderCache();
+    toast(`${SRC_META[k].name}保留：${dayText(CACHE.policy[k])}`);
+    return;
+  }
+
+  if (act === 'list'){
+    askPurge('清空关注流列表缓存？', '下次进首页要重新逐位拉取，首屏会慢一次。登录态和追番数据不受影响。', () => {
+      CACHE.listUps = 0;
+      renderCache();
+      toast('已清空关注流列表缓存');
+    });
+    return;
+  }
+
+  if (act === 'all'){
+    askPurge('清空全部缓存？', '会删掉所有已缓存的视频信息、封面和关注流列表。此操作不可撤销。', () => {
+      removeCache(cacheTotal());
+      CACHE.listUps = 0;
+      CACHE.ages = { 1: 0, 3: 0, 7: 0, 30: 0 };
+      renderCache();
+      toast('已清空全部缓存');
+    });
+  }
+});
+
+$('#btnCacheBack').onclick = () => showView('profile');
+$('#rowCache').onclick = () => showView('cache');
+
 /* ================= 视图切换 ================= */
 function showView(name){
   state.view = name;
@@ -1953,8 +2280,10 @@ function showView(name){
   $('#viewSearch').classList.toggle('hidden', name !== 'search');
   $('#viewProfile').classList.toggle('hidden', name !== 'profile');
   $('#viewDetail').classList.toggle('hidden', name !== 'detail');
+  $('#viewCache').classList.toggle('hidden', name !== 'cache');
   if (name === 'feed') renderFeed();
   if (name === 'anime') renderAnime();
+  if (name === 'cache') renderCache();
   if (name === 'detail') $('#detailScroll').scrollTop = 0;
 }
 
@@ -2045,6 +2374,7 @@ $('#chips').addEventListener('click', e => {
   if (chip.dataset.chip === '__sort'){ openSheet('sheetGroup'); renderGroups(); return; }
   state.group = chip.dataset.chip;
   state.feed = 'normal';
+  state.shown = PAGE;
   renderFeed();
   $('#feedScroll').scrollTop = 0;
 });
@@ -2056,6 +2386,7 @@ $('#btnRefresh').onclick = () => {
   pool.style.opacity = '0';
   setTimeout(() => {
     state.feed = 'normal';
+    state.shown = PAGE;
     // 打散
     VIDEOS.sort(() => Math.random() - 0.5);
     renderFeed();
@@ -2063,6 +2394,28 @@ $('#btnRefresh').onclick = () => {
     toast('已补 6 位 UP 主 · 重排完成');
   }, 190);
 };
+
+// 触底续页：先把底部文案切成「加载中」，再静默追加，避免整页重排把滚动位置顶回去
+function loadMoreIfNeeded(){
+  if (state.feed !== 'normal' || state.loadingMore) return;
+  const el = $('#feedScroll');
+  const pool = videosOf(state.group);
+  if (state.shown >= pool.length) return;
+  if (el.scrollHeight - el.scrollTop - el.clientHeight > 240) return;
+
+  state.loadingMore = true;
+  const foot = $('#feedInner .loadmore');
+  if (foot) foot.innerHTML = '<span class="spin"></span> 正在加载更多…';
+
+  setTimeout(() => {
+    const keep = el.scrollTop;
+    state.shown = Math.min(state.shown + PAGE, pool.length);
+    state.loadingMore = false;
+    renderFeed();
+    el.scrollTop = keep;
+  }, 620);
+}
+$('#feedScroll').addEventListener('scroll', loadMoreIfNeeded);
 
 $('#btnFilter').onclick = () => { openSheet('sheetGroup'); renderGroups(); };
 $('#rowGroup').onclick = () => { openSheet('sheetGroup'); renderGroups(); };
@@ -2113,6 +2466,7 @@ $$('[data-state]').forEach(b => b.onclick = () => {
   $$('[data-state]').forEach(x => x.classList.remove('active'));
   b.classList.add('active');
   state.feed = b.dataset.state;
+  state.shown = PAGE;
   showView('feed');
 });
 
@@ -2126,6 +2480,15 @@ $$('[data-new]').forEach(b => b.onclick = () => {
 });
 
 $('#jumpAnime').onclick = () => showView('anime');
+$('#jumpCache').onclick = () => showView('cache');
+$('#resetPage').onclick = () => {
+  state.shown = PAGE;
+  state.feed = 'normal';
+  showView('feed');
+  $('#feedScroll').scrollTop = 0;
+  renderFeed();
+  toast('已回到第 1 页（12 条）');
+};
 $('#jumpTrack').onclick = () => { openDetail(0); openQuickAdd(0); };
 $('#toggleAuto').onclick = () => {
   animeAuto = !animeAuto;
@@ -2152,9 +2515,11 @@ document.title = 'FavouriteBilibili · 原型 ' + PROTO_VERSION;
 renderMe();
 renderFeed();
 renderAnime();
+renderCache();
 
 // 直接用 index.html#anime / #link / #track 打开对应演示，方便分享某一张界面
 if (location.hash === '#anime') showView('anime');
+if (location.hash === '#cache') showView('cache');
 if (location.hash === '#link'){
   showView('anime');
   openLinkSheet(ANIME.find(a => a.id === 'a2'));

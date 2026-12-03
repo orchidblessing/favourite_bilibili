@@ -279,6 +279,14 @@ struct VideoDetailView: View {
         // 这样断网再进来，标题、简介和 UP 信息都还在。
         videoCache.recordOpen(video, origin: origin)
 
+        // 十分钟内看过这条视频：直接复用，不再打 `/x/web-interface/view`。
+        // 从列表点回来、从相关推荐绕回来都会命中这里。
+        if detail == nil, let cached = videoCache.freshDetail(for: video.bvid) {
+            detail = cached
+            loadError = nil
+            return
+        }
+
         // 本地有详情就先用它渲染，断网也不至于白屏。
         if detail == nil, let cached = videoCache.detail(for: video.bvid) {
             detail = cached
@@ -303,6 +311,12 @@ struct VideoDetailView: View {
     /// 相关推荐失败就静默留空 —— 详情页的主体信息更重要，不该为推荐位弹错误。
     @MainActor
     private func loadRelated() async {
+        // 30 分钟内进过同一条视频：推荐位直接复用，不再请求。
+        if let cached = videoCache.related(for: video.bvid) {
+            related = cached
+            return
+        }
+
         do {
             let list = try await APIClient.shared.fetch(.relatedVideos(bvid: video.bvid), as: [RelatedVideo].self)
             var seen: Set<String> = [video.bvid]
@@ -314,6 +328,7 @@ struct VideoDetailView: View {
                 if picked.count >= 8 { break }
             }
             related = picked
+            videoCache.saveRelated(picked, for: video.bvid)
         } catch {
             SafeLog.error(error)
         }

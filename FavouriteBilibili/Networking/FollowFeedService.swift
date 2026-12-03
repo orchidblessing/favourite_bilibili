@@ -36,17 +36,21 @@ actor FollowFeedService {
 
     private let perUpTTL: TimeInterval = 12 * 3600
     private let forcedRefreshGrace: TimeInterval = 5 * 60
+    /// 两次「下拉刷新」之间至少隔这么久才真的再打一批 space 请求。
+    /// 一次刷新要打 6 个接口，手抖连拉两下就是 12 个 —— 这是最容易把账号拉进风控的动作。
+    private let forcedRefreshCooldown: TimeInterval = 45
     private let upsPerRun = 6
     /// 同时最多几位 UP 在飞。首发实现是严格串行：6 位 × (400ms 节流 + 一次往返)，
     /// 冷启动首屏要等 4~6 秒才出内容。改成 2 路并发后首屏大约减半，
-    /// 而 `throttle()` 会保证「任意两次请求的发起时间仍相隔 ≥400ms」，总速率没变，风控风险不变。
+    /// 而 `RequestPacer` 会保证「任意两次请求的发起时间仍相隔 ≥400ms」，总速率没变，风控风险不变。
     private let upsConcurrency = 2
     private let videosPerUp = 8
-    private let minRequestInterval: TimeInterval = 0.4
     private let mixinTTL: TimeInterval = 6 * 3600
     /// 缓存下限（位 UP）。真实上限见 `maxCachedUps`。
     private let minCachedUps = 90
     private let membersTTL: TimeInterval = 10 * 60
+    /// 关注分组列表的缓存时间。首页和「分组与排序」共用，没必要每次弹层都重拉。
+    private let groupsTTL: TimeInterval = 5 * 60
     private let searchPageSize = 20
 
     /// 一页多少条。首屏与「加载更多」共用。
@@ -54,13 +58,23 @@ actor FollowFeedService {
 
     // MARK: - 状态
 
-    private var lastRequestAt = Date.distantPast
     /// 复用同一个 decoder：`get` 在首屏链路上会被连着调用好几次，没必要每次新建。
     private let decoder: JSONDecoder = {
         let decoder = JSONDecoder()
         decoder.keyDecodingStrategy = .convertFromSnakeCase
         return decoder
     }()
+    private var groupsCache: [FollowGroup]?
+    private var groupsCachedAt = Date.distantPast
+    /// 每个分组各自记一次「上次真的刷过」的时间：冷却按分组算，
+    /// 切到另一个分组立刻下拉不该被上一个分组的冷却拦住。
+    private var lastForcedRefreshAt: [Int64: Date] = [:]
+    /// 被风控后的静默期。期间一律不发请求，直接失败。
+    ///
+    /// B 站 -352 是**会升级**的：被拦之后继续重打，处罚时长和范围都会变大。
+    /// 以前的处理只是「停掉这一批」，用户随手再拉一下就又打上去了。
+    private var blockedUntil = Date.distantPast
+    private let riskCooldown: TimeInterval = 60
     private var mixin: String?
     private var mixinFetchedAt = Date.distantPast
     private var cache = FeedCache(mid: 0, ups: [:])
@@ -76,7 +90,14 @@ actor FollowFeedService {
     // MARK: - 分组
 
     /// 当前账号的关注分组（第一条固定是「全部关注」）。
+    ///
+    /// 5 分钟内复用上一次结果：首页启动拉一次、点开「分组与排序」又拉一次，
+    /// 同一份数据打两遍 `/x/relation/tags` 没有意义。分组增删不频繁，短暂延迟可以接受。
     func groups() async throws -> [FollowGroup] {
+        if let groupsCache, Date().timeIntervalSince(groupsCachedAt) < groupsTTL {
+            return groupsCache
+        }
+
         let nav = try await navRequest()
         guard nav.isLogin else { throw FeedError.needLogin }
 
@@ -88,6 +109,8 @@ actor FollowFeedService {
             guard let name = tag.name, !name.isEmpty else { return nil }
             return FollowGroup(id: tag.tagid, name: name, count: tag.count)
         }
+        groupsCache = result
+        groupsCachedAt = Date()
         return result
     }
 
@@ -174,8 +197,20 @@ actor FollowFeedService {
             session.updatedAt = latestCacheTime(members: members)
         }
 
-        let result = await fetchBatch(members: members, force: true)
-        if result.fetched > 0 {
+        // 45 秒内重复下拉只重算、不再打请求：一次刷新就是 6 个 space 接口，
+        // 手指连拉两下能翻倍。冷却期内返回空页，界面保持原列表不变（不会退回第一页）。
+        let lastRefresh = lastForcedRefreshAt[tagId] ?? .distantPast
+        let cooled = Date().timeIntervalSince(lastRefresh) < forcedRefreshCooldown
+        var fetched = 0
+        if !cooled {
+            let result = await fetchBatch(members: members, force: true)
+            // 只有真的把请求发出去了才记起点：断网那一下不该连累 45 秒后的重试。
+            if result.attempted {
+                lastForcedRefreshAt[tagId] = Date()
+            }
+            fetched = result.fetched
+        }
+        if fetched > 0 {
             session.pool = buildPool(members: members)
             session.updatedAt = Date()
         }
@@ -334,13 +369,13 @@ actor FollowFeedService {
 
     // MARK: - 补 UP
 
-    /// 补一批 UP 的投稿。返回本次成功拉到几位、以及「后面还有没有待补的」。
+    /// 补一批 UP 的投稿。返回本次成功拉到几位、后面还有没有待补的、以及是否真的发了请求。
     private func fetchBatch(
         members: [FeedUp],
         force: Bool = false
-    ) async -> (fetched: Int, exhausted: Bool) {
+    ) async -> (fetched: Int, exhausted: Bool, attempted: Bool) {
         // 已知断网：不再逐位试，直接把这一轮当成「补不动」。
-        guard !networkUnavailable else { return (0, true) }
+        guard !networkUnavailable else { return (0, true, false) }
 
         let now = Date()
         var stale: [FeedUp] = []
@@ -357,7 +392,7 @@ actor FollowFeedService {
             }
         }
 
-        guard !stale.isEmpty else { return (0, true) }
+        guard !stale.isEmpty else { return (0, true, false) }
 
         // 越久没更新的越先补，避免每次刷新都只碰名单头部那几位。
         stale.sort { left, right in
@@ -426,7 +461,7 @@ actor FollowFeedService {
         // 本轮把候选全试过了才算「补不动」。中途被风控 / 断网打断时不能这么算 ——
         // 那样会误判成「没有更多了」，用户只能下拉刷新才能继续翻。失败的几位下次仍在 stale 里。
         let exhausted = !stopped && stale.count <= targets.count
-        return (fetched, exhausted)
+        return (fetched, exhausted, true)
     }
 
     /// 拉单个 UP 的投稿，把结果和错误都带回来，方便放进 `TaskGroup`。
@@ -469,12 +504,15 @@ actor FollowFeedService {
         guard let mid = CredentialStore.shared.activeMid else { throw FeedError.needLogin }
 
         if cacheMid != mid {
-            // 换账号：上一个账号的 nav、签名素材、成员与分页状态都不能复用。
+            // 换账号：上一个账号的 nav、签名素材、成员、分组与分页状态都不能复用。
             lastNav = nil
             mixin = nil
             mixinFetchedAt = .distantPast
             membersCache = [:]
             sessions = [:]
+            groupsCache = nil
+            groupsCachedAt = .distantPast
+            lastForcedRefreshAt = [:]
         }
         await prepareCache(for: mid)
 
@@ -484,7 +522,12 @@ actor FollowFeedService {
             networkUnavailable = false
         } catch let error as FeedError {
             // 登录失效必须让用户知道，不能拿缓存糊过去。
-            throw error
+            if case .needLogin = error { throw error }
+            // 其它 FeedError（例如刚被风控、还在静默期）：有缓存就继续用缓存，
+            // 别再往风控上撞 —— 这种时候报错反而会诱导用户反复下拉。
+            guard !cache.ups.isEmpty else { throw error }
+            networkUnavailable = true
+            SafeLog.error(error)
         } catch {
             guard !cache.ups.isEmpty else { throw error }
             // 有缓存：记一笔日志，继续离线翻。
@@ -556,7 +599,10 @@ actor FollowFeedService {
     private func videos(of up: FeedUp) async throws -> [FeedVideo] {
         let key = try await ensureMixin()
 
-        let base: [String: String] = [
+        // dm_* 是网页端每次请求 space 接口都会带的风控指纹。
+        // 以前只在「被拦之后」才补，等于每次被拦都白打一个请求，还容易被判成可疑客户端；
+        // 现在从头就带，把那次注定失败的往返省掉。
+        var params: [String: String] = [
             "mid": String(up.mid),
             "ps": String(videosPerUp),
             "pn": "1",
@@ -564,17 +610,16 @@ actor FollowFeedService {
             "index": "0",
             "platform": "web"
         ]
+        params.merge(Self.dmParams) { _, new in new }
 
-        let firstAttempt = try await spaceSearch(params: base, mixin: key)
-        let collected: [SpaceSearchPayload.SpaceVideo]?
-        if let attempt = firstAttempt {
-            collected = attempt
-        } else {
-            // 被风控拦了一次：补上 dm 指纹参数再试一次。
-            collected = try await spaceSearch(params: base.merging(Self.dmParams) { _, new in new }, mixin: key)
+        var list = try await spaceSearch(params: params, mixin: key)
+        if list == nil {
+            // 真被拦了：等一拍再来一次。立刻重打只会连中，风控等级反而更上一层。
+            try? await Task.sleep(nanoseconds: 900_000_000)
+            list = try await spaceSearch(params: params, mixin: key)
         }
 
-        guard let list = collected else { throw FeedError.blocked }
+        guard let list else { throw FeedError.blocked }
         return list.compactMap { item -> FeedVideo? in
             guard let bvid = item.bvid, bvid.hasPrefix("BV") else { return nil }
             let author = (item.author?.isEmpty == false) ? item.author : nil
@@ -629,8 +674,9 @@ actor FollowFeedService {
 
         var payload = try await searchPage(params: base, mixin: key)
         if payload == nil {
-            // 被风控拦了一次：补上 dm 指纹参数再试一次。
-            payload = try await searchPage(params: base.merging(Self.dmParams) { _, new in new }, mixin: key)
+            // 被风控拦了一次：等一拍再补一次（连打只会让风控更严）。
+            try? await Task.sleep(nanoseconds: 900_000_000)
+            payload = try await searchPage(params: base, mixin: key)
         }
 
         guard let payload else { throw FeedError.blocked }
@@ -658,7 +704,10 @@ actor FollowFeedService {
         }
     }
 
-    /// B 站 2024 年起给 space 接口加的风控指纹，缺省也能过，被拦时补上再试一次。
+    /// B 站 2024 年起给 space 接口加的风控指纹参数，网页端每次请求都会带。
+    ///
+    /// 这几个值是社区通用的静态值（WebGL 版本串），不需要真实设备信息：
+    /// 带上它们只是让请求「看起来像网页端」，缺了才会显得可疑。
     private static let dmParams: [String: String] = [
         "dm_img_list": "[]",
         "dm_img_str": "V2ViR0wgMS4wIChPcGVuR0wgRVMgMi4wIENocm9taXVtKQ",
@@ -700,7 +749,10 @@ actor FollowFeedService {
             throw APIError.decodingFailed
         }
         guard envelope.code == 0 else {
-            throw APIError.api(code: envelope.code, message: envelope.message ?? "")
+            let error = APIError.api(code: envelope.code, message: envelope.message ?? "")
+            // 风控错误码：进入静默期，别让后面排队的人继续撞。
+            if isRiskControl(error) { enterRiskCooldown() }
+            throw error
         }
         guard let payload = envelope.data else {
             throw APIError.emptyPayload
@@ -709,7 +761,11 @@ actor FollowFeedService {
     }
 
     private func send(_ url: URL) async throws -> Data {
-        await throttle()
+        // 静默期内直接失败，一个包都不发。
+        guard Date() >= blockedUntil else { throw FeedError.blocked }
+
+        // 全局限速：和 APIClient 共用同一个闸门（nav / 详情 / 相关推荐也走这里排队）。
+        await RequestPacer.shared.wait()
 
         let result: (Data, URLResponse)
         do {
@@ -719,31 +775,29 @@ actor FollowFeedService {
         }
 
         guard let http = result.1 as? HTTPURLResponse else { throw APIError.invalidResponse }
-        if http.statusCode == 412 { throw FeedError.blocked }
+        if http.statusCode == 412 {
+            enterRiskCooldown()
+            throw FeedError.blocked
+        }
         guard (200..<300).contains(http.statusCode) else {
             throw APIError.httpStatus(http.statusCode)
         }
         return result.0
     }
 
-    /// 请求节流：先「占位」再睡。
-    ///
-    /// 旧写法是「算间隔 → 睡 → 醒来才更新 lastRequestAt」。这在串行调用下没问题，
-    /// 但 actor 是可重入的：两个并发请求会同时算出同一个间隔、同时睡、同时醒来发出去，
-    /// 等于没有节流。现在改成先把「下一个可用时刻」推进 400ms 占住这一档，
-    /// 后到的调用自然拿到更晚的时间点，实现「任意两次请求间隔 ≥400ms」。
-    private func throttle() async {
-        let now = Date()
-        let earliest = lastRequestAt.addingTimeInterval(minRequestInterval)
-        let fireAt = max(now, earliest)
-        lastRequestAt = fireAt
-
-        let wait = fireAt.timeIntervalSince(now)
-        if wait > 0 {
-            try? await Task.sleep(nanoseconds: UInt64(wait * 1_000_000_000))
+    /// 进入静默期。只延不缩：已经在冷静期里就取更晚的那个。
+    private func enterRiskCooldown() {
+        let until = Date().addingTimeInterval(riskCooldown)
+        if until > blockedUntil {
+            blockedUntil = until
         }
     }
 
+    /// 请求节流已经收口到 `RequestPacer`（见 `BiliSession.swift`）。
+    ///
+    /// 之前这里是 actor 内部的一份节流状态，只对本服务内的请求生效；
+    /// `APIClient` 打 nav / 详情 / 相关推荐时完全绕过它，两条路径叠在一起就会出现密集请求。
+    /// 现在统一排队，连带「先占位再睡」那个防重入的处理也一起搬了过去。
     private func url(_ path: String, query: [String: String] = [:]) -> URL? {
         var components = URLComponents(string: BilibiliEndpoint.apiHost + path)
         if !query.isEmpty {

@@ -49,3 +49,35 @@ enum BiliSession {
         return request
     }
 }
+
+/// 全局 API 限速闸门。
+///
+/// 为什么要有这一层：之前只有 `FollowFeedService` 内部维护了一份节流状态，
+/// 而 `APIClient`（nav / 视频详情 / 相关推荐）直接走 `BiliSession.api`，完全绕过它。
+/// 于是一进详情页可能同时飞出去「详情 + 相关推荐」，再叠上首页正在补的 6 个 space 请求，
+/// 短时间内打出一串密集请求 —— 这正是 B 站 -352 / -412 最容易触发的情形。
+///
+/// 现在所有发往 `api.bilibili.com` 的请求都先过这里：任意两次请求的**发起时刻**至少间隔
+/// `minInterval`，全局限流而不是按调用方各自限流。图片走图床 CDN，不经过这里。
+actor RequestPacer {
+    static let shared = RequestPacer()
+
+    private let minInterval: TimeInterval = 0.4
+    private var lastRequestAt = Date.distantPast
+
+    /// 预约一个发送档位并等待到点。
+    ///
+    /// 先「占位」再睡：actor 是可重入的，若等睡醒才写 `lastRequestAt`，
+    /// 两个并发调用会算出同一个间隔、同时睡、同时发出去，等于没限速。
+    func wait() async {
+        let now = Date()
+        let earliest = lastRequestAt.addingTimeInterval(minInterval)
+        let fireAt = max(now, earliest)
+        lastRequestAt = fireAt
+
+        let delay = fireAt.timeIntervalSince(now)
+        if delay > 0 {
+            try? await Task.sleep(nanoseconds: UInt64(delay * 1_000_000_000))
+        }
+    }
+}

@@ -110,6 +110,38 @@ final class VideoCache: ObservableObject {
         entries[bvid]?.detail
     }
 
+    /// 还在保鲜期内的详情（默认 10 分钟）。
+    ///
+    /// 详情页每次打开都会重新拉一遍 `/x/web-interface/view`，但反复进同一条视频很常见
+    /// （退回列表又点进来、从相关推荐绕一圈回来）。十分钟内直接复用，省掉一次请求。
+    func freshDetail(for bvid: String, maxAge: TimeInterval = 10 * 60) -> VideoDetail? {
+        guard let entry = entries[bvid],
+              let cachedAt = entry.detailCachedAt,
+              Date().timeIntervalSince(cachedAt) < maxAge else { return nil }
+        return entry.detail
+    }
+
+    // MARK: - 相关推荐（内存缓存，不落盘）
+
+    /// 推荐位属于「看完就走」的内容，没必要进 JSON；但同一条视频 30 分钟内反复进
+    /// 就不该反复请求。上限 20 条，超了直接清空重来 —— 这点数据不值得做 LRU。
+    private var relatedCache: [String: (videos: [VideoSummary], at: Date)] = [:]
+    private let relatedTTL: TimeInterval = 30 * 60
+
+    func related(for bvid: String) -> [VideoSummary]? {
+        guard let entry = relatedCache[bvid], Date().timeIntervalSince(entry.at) < relatedTTL else {
+            return nil
+        }
+        return entry.videos
+    }
+
+    func saveRelated(_ videos: [VideoSummary], for bvid: String) {
+        if relatedCache.count >= 20 {
+            relatedCache.removeAll(keepingCapacity: true)
+        }
+        relatedCache[bvid] = (videos, Date())
+    }
+
     var totalCount: Int { entries.count }
 
     func count(for source: CacheSource) -> Int {
@@ -259,6 +291,7 @@ final class VideoCache: ObservableObject {
         await loadIfNeeded()
         let count = entries.count
         entries.removeAll()
+        relatedCache.removeAll()
         didMutate()
         _ = await ImageDiskCache.shared.purgeAll()
         await refreshStats()

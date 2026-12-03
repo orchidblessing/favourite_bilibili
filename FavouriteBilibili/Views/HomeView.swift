@@ -45,11 +45,11 @@ struct HomeView: View {
             .task {
                 if auth.isSignedIn { await model.bootstrap() }
             }
-            .onChange(of: auth.isSignedIn) { signedIn in
-                guard signedIn else { return }
-                Task { await model.bootstrap() }
-            }
             .onChange(of: auth.accountVersion) { _ in
+                // 登录 / 切换 / 退出都只走这一个入口。
+                //
+                // 之前还单独监听了 `isSignedIn`，而登录时 `reloadFromStore` 和 `bumpVersion`
+                // 都会触发，于是首屏连拉两轮 —— 一轮 6 个 space 请求，白白翻倍，还容易触发风控。
                 guard auth.isSignedIn else {
                     model.unloadForGuest()
                     return

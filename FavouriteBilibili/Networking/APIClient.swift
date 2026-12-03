@@ -41,9 +41,14 @@ final class APIClient {
     }
 
     /// 统一出口：状态码校验 + 错误映射 + 退避重试。
+    ///
+    /// 每次尝试（含重试）都先过全局限速闸门：这里和 `FollowFeedService` 打的是同一个域名、
+    /// 同一份 Cookie，必须共用一个速率，否则两条路径各跑各的，叠起来就是一串密集请求。
     private func send(_ request: URLRequest, retries: Int) async throws -> Data {
         var attempt = 0
         while true {
+            await RequestPacer.shared.wait()
+
             do {
                 let (data, response) = try await BiliSession.api.data(for: request)
                 guard let http = response as? HTTPURLResponse else {

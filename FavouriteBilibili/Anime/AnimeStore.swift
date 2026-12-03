@@ -296,6 +296,9 @@ final class AnimeStore: ObservableObject {
 
     /// 依次检测所有链接。故意串行：站点大多有反爬，并发容易被一起拦。
     ///
+    /// 每测一条再补 400ms 间隔 —— 批量是几十个请求，接到一起打只会让对方直接封 UA，
+    /// 结果就是满屏「站点受限」，看着像链接全挂了，其实是被拦了。
+    ///
     /// 支持中途停止：`cancelCheckAllLinks()` 只置标记，当前这一次请求走完就收尾，
     /// 已检测到的结果照常写回，不会白跑。
     func checkAllLinks() async {
@@ -316,6 +319,8 @@ final class AnimeStore: ObservableObject {
                 items[index].lastCheckedAt = Int(Date().timeIntervalSince1970 * 1000)
                 persist()
             }
+
+            try? await Task.sleep(nanoseconds: 400_000_000)
         }
         checkShouldStop = false
         checkProgress = nil

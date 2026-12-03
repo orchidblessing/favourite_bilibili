@@ -177,6 +177,9 @@ final class AnimeMetadataService {
     }
 
     private func getJSON(_ url: URL) async throws -> [String: Any] {
+        // 这些也打的是 api.bilibili.com，跟首页 / 详情共用同一个账号，得一起排队。
+        await RequestPacer.shared.wait()
+
         var request = URLRequest(url: url)
         request.setValue(userAgent, forHTTPHeaderField: "User-Agent")
         request.setValue("https://www.bilibili.com/", forHTTPHeaderField: "Referer")

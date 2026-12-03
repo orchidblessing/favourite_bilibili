@@ -11,6 +11,33 @@ struct SendableImage: @unchecked Sendable {
     let image: UIImage
 }
 
+/// 同一张图在同一时刻只下载一次。
+///
+/// 首页一屏里同一位 UP 常有好几条投稿，头像 URL 完全相同；几张卡同时出现时，
+/// 每个 `RemoteImage` 都会发现「内存没有、磁盘也还没落」，于是并发下载同一张图。
+/// 这里按 URL 把并发请求合并成一次，其余等结果 —— 既省流量，也少一半图床请求。
+actor InflightImageRequests {
+    static let shared = InflightImageRequests()
+
+    private var tasks: [String: Task<SendableImage?, Never>] = [:]
+
+    func image(
+        for url: URL,
+        load: @escaping @Sendable () async -> SendableImage?
+    ) async -> SendableImage? {
+        let key = url.absoluteString
+        if let running = tasks[key] {
+            return await running.value
+        }
+
+        let task = Task { await load() }
+        tasks[key] = task
+        let result = await task.value
+        tasks[key] = nil
+        return result
+    }
+}
+
 /// 封面 / 头像的磁盘缓存。
 ///
 /// 为什么要自己管一层：

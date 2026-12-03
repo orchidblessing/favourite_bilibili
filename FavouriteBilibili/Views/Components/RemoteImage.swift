@@ -90,16 +90,24 @@ struct RemoteImage: View {
             return
         }
 
-        // 2. 再走网络：下载后立刻降采样 + 落盘。
+        // 2. 再走网络：同一 URL 的并发请求合并成一次，下载完立刻降采样 + 落盘。
+        let pixel = maxPixel
+        let loaded = await InflightImageRequests.shared.image(for: url) {
+            await Self.download(url: url, maxPixel: pixel)
+        }
+        if let loaded {
+            store(loaded.image, for: url)
+        }
+    }
+
+    /// 下载 → 降采样 → 落盘。
+    private static func download(url: URL, maxPixel: CGFloat) async -> SendableImage? {
         guard let result = try? await BiliSession.image.data(for: BiliSession.imageRequest(url)),
               let http = result.1 as? HTTPURLResponse,
               (200..<300).contains(http.statusCode) else {
-            return
+            return nil
         }
-
-        if let stored = await ImageDiskCache.shared.store(result.0, for: url, maxPixel: maxPixel) {
-            store(stored.image, for: url)
-        }
+        return await ImageDiskCache.shared.store(result.0, for: url, maxPixel: maxPixel)
     }
 
     private func store(_ image: UIImage, for url: URL) {

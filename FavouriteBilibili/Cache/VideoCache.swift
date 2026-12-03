@@ -317,6 +317,11 @@ final class VideoCache: ObservableObject {
 
     /// 兜底上限：保留策略可能是「永久」，长期使用不能无限长。
     /// 超过上限时按最后打开时间淘汰最旧的，不动来源与时间策略。
+    ///
+    /// 这里**只删条目、不删图片**：图片缓存按 URL 全局共享，同一条视频的封面
+    /// 很可能还在首页瀑布流里显示着，删掉只会让首页重新下载一遍。
+    /// 图片的收敛交给 `ImageDiskCache` 自己的 120MB 上限；真正该连图一起删的是
+    /// 用户手动清理（见 `purge(source:)` / `purge(olderThanDays:)` / `purgeAll()`）。
     private func trimIfNeeded() {
         let limit = 600
         guard entries.count > limit else { return }
@@ -327,14 +332,7 @@ final class VideoCache: ObservableObject {
         for entry in kept {
             map[entry.bvid] = entry
         }
-        let dropped = entries.values.filter { map[$0.bvid] == nil }
         entries = map
-
-        // 淘汰的条目要连封面 / 头像文件一起删，否则这些图只能等到全局 120MB 上限清理才被带走。
-        if !dropped.isEmpty {
-            let targets = Array(dropped)
-            Task { await self.purgeImages(for: targets) }
-        }
     }
 
     private func schedulePersist() {

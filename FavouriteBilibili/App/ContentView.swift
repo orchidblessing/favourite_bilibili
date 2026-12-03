@@ -42,7 +42,13 @@ struct ContentView: View {
                 .tag(AppTab.profile)
         }
         .environmentObject(animeStore)
-        .task { await animeStore.loadIfNeeded() }
+        .environmentObject(VideoCache.shared)
+        .task {
+            await animeStore.loadIfNeeded()
+            await VideoCache.shared.loadIfNeeded()
+            // 启动时按保留策略清一次：追番 3 天、搜索 1 天默认开启，关注流永久。
+            _ = await VideoCache.shared.applyPolicyIfNeeded()
+        }
     }
 }
 

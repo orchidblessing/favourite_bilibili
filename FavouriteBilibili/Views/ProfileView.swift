@@ -1,7 +1,9 @@
 import SwiftUI
+import UIKit
 
 struct ProfileView: View {
     @EnvironmentObject private var auth: AuthStore
+    @EnvironmentObject private var cache: VideoCache
 
     @State private var isShowingLogin = false
     @State private var isShowingAccounts = false
@@ -11,78 +13,18 @@ struct ProfileView: View {
     var body: some View {
         NavigationStack {
             List {
-                Section {
-                    accountCard
-                }
-
-                Section("账号") {
-                    if auth.isSignedIn {
-                        Button {
-                            isShowingAccounts = true
-                        } label: {
-                            HStack {
-                                Label("切换账号", systemImage: "arrow.left.arrow.right")
-                                    .foregroundStyle(.primary)
-                                Spacer()
-                                Text("\(auth.accounts.count) 个")
-                                    .font(.footnote)
-                                    .foregroundStyle(.secondary)
-                                Image(systemName: "chevron.right")
-                                    .font(.footnote.weight(.semibold))
-                                    .foregroundStyle(.tertiary)
-                            }
-                        }
-
-                        Button("退出当前账号", role: .destructive) {
-                            isConfirmingSignOut = true
-                        }
-                    } else {
-                        Button("登录 B 站账号") {
-                            isShowingLogin = true
-                        }
-                    }
-                }
-
-                Section("内容源") {
-                    Button {
-                        isShowingGroupOrder = true
-                    } label: {
-                        HStack {
-                            Label("分组与排序", systemImage: "list.bullet.indent")
-                                .foregroundStyle(.primary)
-                            Spacer()
-                            Text(defaultGroupHint)
-                                .font(.footnote)
-                                .foregroundStyle(.secondary)
-                            Image(systemName: "chevron.right")
-                                .font(.footnote.weight(.semibold))
-                                .foregroundStyle(.tertiary)
-                        }
-                    }
-                    LabeledContent("刷新策略", value: "每次最多 6 位 UP · 缓存 12 小时")
-                        .font(.footnote)
-                }
-
-                Section("关于") {
-                    LabeledContent("版本", value: Self.versionText)
-                    NavigationLink("开源协议") {
-                        LicenseView()
-                    }
-                    NavigationLink("免责声明") {
-                        DisclaimerView()
-                    }
-                }
-
-                Section {
-                    Text("本应用不收集、不上传任何数据。每个账号的登录凭证单独保存在本机钥匙串（Keychain），所有请求直接发往 B 站官方接口。")
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                    Text("FavouriteBilibili \(Self.versionText)")
-                        .font(.caption2)
-                        .foregroundStyle(.tertiary)
-                }
+                accountSection
+                contentSection
+                aboutSection
+                privacySection
+                signOutSection
             }
+            .listStyle(.insetGrouped)
             .navigationTitle("我的")
+            .task {
+                await cache.loadIfNeeded()
+                await cache.refreshStats()
+            }
             .sheet(isPresented: $isShowingLogin) {
                 BilibiliLoginSheet()
                     .environmentObject(auth)
@@ -108,47 +50,76 @@ struct ProfileView: View {
 
     // MARK: - 账号卡
 
+    private var accountSection: some View {
+        Section {
+            accountCard
+                .padding(16)
+                .background(
+                    RoundedRectangle(cornerRadius: 18, style: .continuous)
+                        .fill(
+                            LinearGradient(
+                                colors: [
+                                    Theme.accent.opacity(0.16),
+                                    Theme.cool.opacity(0.07),
+                                    Color(uiColor: .secondarySystemGroupedBackground)
+                                ],
+                                startPoint: .topLeading,
+                                endPoint: .bottomTrailing
+                            )
+                        )
+                )
+                .overlay(
+                    RoundedRectangle(cornerRadius: 18, style: .continuous)
+                        .stroke(Color(uiColor: .separator).opacity(0.45), lineWidth: 1)
+                )
+                .listRowInsets(EdgeInsets(top: 6, leading: 12, bottom: 10, trailing: 12))
+                .listRowBackground(Color.clear)
+                .listRowSeparator(.hidden)
+        }
+    }
+
     @ViewBuilder
     private var accountCard: some View {
         if auth.isSignedIn {
             Button {
                 isShowingAccounts = true
             } label: {
-                HStack(spacing: 12) {
+                HStack(spacing: 13) {
                     avatar
 
                     VStack(alignment: .leading, spacing: 4) {
                         HStack(spacing: 6) {
                             Text(auth.displayName ?? "已登录")
-                                .font(.headline)
+                                .font(.system(size: 15.5, weight: .bold))
                                 .foregroundStyle(.primary)
                                 .lineLimit(1)
                             if let level = auth.level {
                                 Text("LV\(level)")
-                                    .font(.system(size: 9, weight: .heavy))
-                                    .foregroundStyle(.orange)
+                                    .font(.system(size: 9.5, weight: .heavy))
+                                    .foregroundStyle(Theme.levelGold)
                                     .padding(.horizontal, 4)
                                     .padding(.vertical, 1)
                                     .overlay(
-                                        RoundedRectangle(cornerRadius: 3, style: .continuous)
-                                            .stroke(Color.orange.opacity(0.45), lineWidth: 0.8)
+                                        RoundedRectangle(cornerRadius: 4, style: .continuous)
+                                            .stroke(Theme.levelGoldStroke.opacity(0.45), lineWidth: 0.8)
                                     )
                             }
                         }
 
                         Text(auth.isRefreshing ? "正在同步账号信息…" : "已登录 · 本机共 \(auth.accounts.count) 个账号")
-                            .font(.caption)
+                            .font(.system(size: 11))
                             .foregroundStyle(.secondary)
                     }
 
                     Spacer(minLength: 0)
 
                     Text("切换")
-                        .font(.caption.weight(.semibold))
-                        .foregroundStyle(Color("AccentColor"))
+                        .font(.system(size: 10.5, weight: .bold))
+                        .foregroundStyle(Theme.accent)
                         .padding(.horizontal, 10)
                         .padding(.vertical, 5)
-                        .background(Color("AccentColor").opacity(0.12), in: Capsule())
+                        .background(Theme.accent.opacity(0.14), in: Capsule())
+                        .overlay(Capsule().stroke(Theme.accent.opacity(0.3), lineWidth: 1))
                 }
                 .contentShape(Rectangle())
             }
@@ -156,9 +127,9 @@ struct ProfileView: View {
         } else {
             VStack(alignment: .leading, spacing: 10) {
                 Text("未登录")
-                    .font(.headline)
+                    .font(.system(size: 15.5, weight: .bold))
                 Text("登录后首页就是你关注 UP 主的最新投稿；登录态还决定视频可用的清晰度。凭证只保存在本机钥匙串。")
-                    .font(.caption)
+                    .font(.system(size: 11))
                     .foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
 
@@ -166,26 +137,26 @@ struct ProfileView: View {
                     isShowingLogin = true
                 } label: {
                     Text("使用 B 站账号登录")
-                        .font(.subheadline.weight(.medium))
+                        .font(.system(size: 14, weight: .semibold))
                         .frame(maxWidth: .infinity)
                         .padding(.vertical, 10)
-                        .background(Color("AccentColor"), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+                        .background(Theme.accent, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
                         .foregroundStyle(.white)
                 }
                 .buttonStyle(.plain)
                 .padding(.top, 2)
             }
-            .padding(.vertical, 4)
+            .padding(.vertical, 2)
         }
     }
 
     private var avatar: some View {
         Group {
             if let url = auth.avatarURL {
-                RemoteImage(url: url, aspectRatio: 1, cornerRadius: 26)
+                RemoteImage(url: url, aspectRatio: 1, cornerRadius: 26, maxPixel: 200)
             } else {
                 ZStack {
-                    Circle().fill(Color(uiColor: .tertiarySystemFill))
+                    Circle().fill(Theme.fill)
                     Text(auth.displayName.map { String($0.prefix(1)) } ?? "B")
                         .font(.system(size: 18, weight: .bold))
                         .foregroundStyle(.secondary)
@@ -195,10 +166,117 @@ struct ProfileView: View {
         .frame(width: 52, height: 52)
     }
 
+    // MARK: - 列表
+
+    private var contentSection: some View {
+        Section {
+            if auth.isSignedIn {
+                Button {
+                    isShowingAccounts = true
+                } label: {
+                    SettingsRow(
+                        symbol: "arrow.left.arrow.right",
+                        title: "切换账号",
+                        value: "\(auth.accounts.count) 个"
+                    )
+                }
+                .buttonStyle(.plain)
+            } else {
+                Button {
+                    isShowingLogin = true
+                } label: {
+                    SettingsRow(symbol: "person.crop.circle.badge.plus", title: "登录 B 站账号")
+                }
+                .buttonStyle(.plain)
+            }
+
+            Button {
+                isShowingGroupOrder = true
+            } label: {
+                SettingsRow(symbol: "list.bullet.indent", title: "分组与排序", value: defaultGroupHint)
+            }
+            .buttonStyle(.plain)
+
+            SettingsRow(
+                symbol: "arrow.clockwise",
+                title: "刷新策略",
+                value: "每页 12 条 · 12 小时",
+                showsChevron: false
+            )
+        }
+    }
+
+    private var aboutSection: some View {
+        Section {
+            NavigationLink {
+                CacheManageView()
+            } label: {
+                SettingsRow(symbol: "internaldrive", title: "缓存管理", value: cacheSummary, showsChevron: false)
+            }
+
+            SettingsRow(symbol: "info.circle", title: "版本", value: Self.versionText, showsChevron: false)
+
+            NavigationLink {
+                LicenseView()
+            } label: {
+                SettingsRow(symbol: "doc.text", title: "开源协议", showsChevron: false)
+            }
+
+            NavigationLink {
+                DisclaimerView()
+            } label: {
+                SettingsRow(symbol: "checkmark.shield", title: "免责声明", showsChevron: false)
+            }
+        }
+    }
+
+    private var privacySection: some View {
+        Section {
+            Text("本应用不收集、不上传任何数据。每个账号的登录凭证单独保存在本机钥匙串（Keychain），所有请求直接发往 B 站官方接口。")
+                .font(.system(size: 11))
+                .foregroundStyle(.tertiary)
+                .listRowBackground(Color.clear)
+            Text("FavouriteBilibili \(Self.versionText)")
+                .font(.system(size: 10.5))
+                .foregroundStyle(.tertiary)
+                .listRowBackground(Color.clear)
+        }
+    }
+
+    /// 退出放在页面最底部，做成浅底柔和红字的独立卡片 —— 不是扎眼的实心红按钮。
+    private var signOutSection: some View {
+        Section {
+            if auth.isSignedIn {
+                Button {
+                    isConfirmingSignOut = true
+                } label: {
+                    Text("退出当前账号")
+                        .font(.system(size: 14.5, weight: .semibold))
+                        .foregroundStyle(Theme.signOut)
+                        .frame(maxWidth: .infinity)
+                        .padding(.vertical, 6)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+
+                Text(signOutMessage)
+                    .font(.system(size: 10.5))
+                    .foregroundStyle(.tertiary)
+                    .multilineTextAlignment(.center)
+                    .frame(maxWidth: .infinity)
+                    .listRowBackground(Color.clear)
+            }
+        }
+    }
+
     // MARK: - 文案
 
     private var defaultGroupHint: String {
-        "tab 顺序与默认页"
+        "默认页与顺序"
+    }
+
+    private var cacheSummary: String {
+        cache.totalCount == 0 ? "空" : "\(cache.totalCount) 条 · \(cache.stats.sizeText)"
     }
 
     private var signOutMessage: String {
@@ -212,6 +290,51 @@ struct ProfileView: View {
         let version = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "1.0.0"
         let build = Bundle.main.infoDictionary?["CFBundleVersion"] as? String ?? "1"
         return "v\(version) (\(build))"
+    }
+}
+
+// MARK: - 设置行
+
+/// 与原型一致的设置行：左侧 26pt 圆角方块图标（中性色），中间标题（主文本色），
+/// 右侧值（次级色）+ 箭头。
+///
+/// 之前直接用 `Button` + `Label`，按钮会自动吃 accent 色，整行图标和文字发粉；
+/// 这里把颜色显式写死、外层统一 `.buttonStyle(.plain)`，不再受 tint 影响。
+private struct SettingsRow: View {
+    let symbol: String
+    let title: String
+    var value: String? = nil
+    var showsChevron: Bool = true
+
+    var body: some View {
+        HStack(spacing: 11) {
+            Image(systemName: symbol)
+                .font(.system(size: 12.5, weight: .semibold))
+                .foregroundStyle(.secondary)
+                .frame(width: 26, height: 26)
+                .background(Theme.fill, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+
+            Text(title)
+                .font(.system(size: 15))
+                .foregroundStyle(.primary)
+
+            Spacer(minLength: 8)
+
+            if let value {
+                Text(value)
+                    .font(.system(size: 12.5))
+                    .foregroundStyle(.secondary)
+                    .lineLimit(1)
+            }
+
+            if showsChevron {
+                Image(systemName: "chevron.right")
+                    .font(.system(size: 12, weight: .semibold))
+                    .foregroundStyle(.tertiary)
+            }
+        }
+        .contentShape(Rectangle())
+        .padding(.vertical, 1)
     }
 }
 
@@ -279,4 +402,5 @@ struct DisclaimerView: View {
 #Preview {
     ProfileView()
         .environmentObject(AuthStore())
+        .environmentObject(VideoCache.shared)
 }

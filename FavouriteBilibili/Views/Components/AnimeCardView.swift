@@ -5,9 +5,9 @@ extension AnimeLinkState {
     var tint: Color {
         switch self {
         case .unknown: return Color.secondary
-        case .alive: return Color(red: 0.18, green: 0.71, blue: 0.50)
-        case .dead: return Color(red: 0.88, green: 0.30, blue: 0.32)
-        case .blocked: return Color(red: 0.92, green: 0.62, blue: 0.16)
+        case .alive: return Theme.linkAlive
+        case .dead: return Theme.linkDead
+        case .blocked: return Theme.linkBlocked
         }
     }
 }
@@ -28,7 +28,7 @@ struct AnimeCardView: View {
     var onCheckLink: () -> Void
     var onDelete: () -> Void
 
-    private let accent = Color(red: 0.98, green: 0.45, blue: 0.60)
+    private let accent = Theme.accent
 
     private var isDead: Bool { item.linkState == .dead }
 

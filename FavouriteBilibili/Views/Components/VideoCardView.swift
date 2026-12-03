@@ -64,12 +64,12 @@ struct FeedCardView: View {
                     if video.isNew {
                         Text("NEW")
                             .font(.system(size: 9, weight: .heavy))
-                            .foregroundStyle(Color(red: 0.16, green: 0.04, blue: 0.07))
+                            .foregroundStyle(Theme.accentInk)
                             .padding(.horizontal, 5)
                             .padding(.vertical, 2)
                             .background(
                                 LinearGradient(
-                                    colors: [Color(red: 1.0, green: 0.79, blue: 0.85), Color(red: 0.98, green: 0.45, blue: 0.60)],
+                                    colors: [Theme.accentSoft, Theme.accent],
                                     startPoint: .topLeading,
                                     endPoint: .bottomTrailing
                                 ),
@@ -124,7 +124,7 @@ struct FeedCardView: View {
         }
         .padding(6)
         .background(
-            Color(uiColor: .secondarySystemGroupedBackground),
+            Theme.card,
             in: RoundedRectangle(cornerRadius: 13, style: .continuous)
         )
     }
@@ -132,9 +132,9 @@ struct FeedCardView: View {
     private var avatar: some View {
         Group {
             if let url = video.upAvatarURL {
-                RemoteImage(url: url, aspectRatio: 1, cornerRadius: 8)
+                RemoteImage(url: url, aspectRatio: 1, cornerRadius: 8, maxPixel: 120)
             } else {
-                Circle().fill(Color(uiColor: .tertiarySystemFill))
+                Circle().fill(Theme.fill)
             }
         }
         .frame(width: 16, height: 16)

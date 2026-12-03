@@ -1,7 +1,10 @@
 import Foundation
 
 /// 视频详情（`/x/web-interface/view`）。
-struct VideoDetail: Decodable {
+///
+/// `Codable` 是为了能整条落进 `VideoCache`：再次打开时先用本地详情渲染，
+/// 网络回来再覆盖，断网也能看到标题、简介和 UP 信息。
+struct VideoDetail: Codable {
     let bvid: String
     let aid: Int64
     let title: String
@@ -12,13 +15,13 @@ struct VideoDetail: Decodable {
     let owner: Owner
     let stat: Stat
 
-    struct Owner: Decodable {
+    struct Owner: Codable {
         let mid: Int64
         let name: String
         let face: String?
     }
 
-    struct Stat: Decodable {
+    struct Stat: Codable {
         let view: Int?
         let danmaku: Int?
         let reply: Int?

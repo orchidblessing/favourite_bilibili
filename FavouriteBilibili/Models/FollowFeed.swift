@@ -116,14 +116,6 @@ struct FeedVideo: Identifiable, Codable, Hashable {
     }
 }
 
-/// 一次刷新拿到的结果。
-struct FeedSnapshot {
-    let videos: [FeedVideo]
-    let upCount: Int
-    let updatedAt: Date
-    let usedCacheOnly: Bool
-}
-
 // MARK: - 接口返回结构
 
 /// `/x/relation/tags`

@@ -6,6 +6,9 @@ import Foundation
 enum APIError: LocalizedError {
     case invalidURL
     case invalidResponse
+    /// 设备离线 / 网络不可用。和超时分开，是为了给用户不同的下一步建议。
+    case offline
+    case timeout
     case httpStatus(Int)
     case api(code: Int, message: String)
     case emptyPayload
@@ -17,6 +20,10 @@ enum APIError: LocalizedError {
             return "请求地址无效。"
         case .invalidResponse:
             return "服务器响应异常，请稍后重试。"
+        case .offline:
+            return "当前网络不可用，连上网络后再试。"
+        case .timeout:
+            return "请求超时，可能是网络较慢，稍后重试。"
         case .httpStatus(let code):
             return "网络请求失败（HTTP \(code)）。"
         case .api(let code, let message):
@@ -36,6 +43,10 @@ enum APIError: LocalizedError {
             return "invalidURL"
         case .invalidResponse:
             return "invalidResponse"
+        case .offline:
+            return "offline"
+        case .timeout:
+            return "timeout"
         case .httpStatus(let code):
             return "httpStatus(\(code))"
         case .api(let code, _):
@@ -53,5 +64,43 @@ enum APIError: LocalizedError {
             return code == -101
         }
         return false
+    }
+
+    /// 值得原样重试一次的瞬时故障。
+    /// 离线不重试 —— 没网时重试只会让用户多等一轮；超时和畸形响应重试一次通常就能过。
+    var isTransient: Bool {
+        switch self {
+        case .timeout, .invalidResponse:
+            return true
+        default:
+            return false
+        }
+    }
+
+    /// 把底层 `URLError` 映射成可区分的业务错误。
+    ///
+    /// 之前 `catch { throw APIError.invalidResponse }` 把所有网络故障都压成一句话，
+    /// 离线、超时、DNS 失败在界面上长得一模一样，用户没法判断该做什么。
+    static func mapped(_ error: Error) -> APIError {
+        if let apiError = error as? APIError {
+            return apiError
+        }
+        guard let urlError = error as? URLError else {
+            return .invalidResponse
+        }
+        switch urlError.code {
+        case .notConnectedToInternet,
+             .networkConnectionLost,
+             .dataNotAllowed,
+             .internationalRoamingOff,
+             .cannotFindHost,
+             .cannotConnectToHost,
+             .dnsLookupFailed:
+            return .offline
+        case .timedOut:
+            return .timeout
+        default:
+            return .invalidResponse
+        }
     }
 }

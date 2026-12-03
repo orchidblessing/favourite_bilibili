@@ -21,7 +21,7 @@ struct AnimeEditorView: View {
     @State private var fetchState: FetchState = .idle
     @State private var isConfirmingDelete = false
 
-    private let accent = Color(red: 0.98, green: 0.45, blue: 0.60)
+    private let accent = Theme.accent
 
     init(item: AnimeItem? = nil, autoAdvance: Bool = true) {
         self.item = item

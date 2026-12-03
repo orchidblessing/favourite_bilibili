@@ -18,7 +18,7 @@ struct AnimeLinkSheet: View {
     @State private var browserTarget: BrowserTarget?
     @State private var videoTarget: VideoTarget?
 
-    private let accent = Color(red: 0.98, green: 0.45, blue: 0.60)
+    private let accent = Theme.accent
 
     var body: some View {
         Group {
@@ -46,7 +46,7 @@ struct AnimeLinkSheet: View {
         }
         .sheet(item: $videoTarget) { target in
             NavigationStack {
-                VideoDetailView(video: target.summary)
+                VideoDetailView(video: target.summary, origin: .anime)
                     .toolbar {
                         ToolbarItem(placement: .cancellationAction) {
                             Button("关闭") { videoTarget = nil }

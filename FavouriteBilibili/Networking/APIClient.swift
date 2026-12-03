@@ -10,44 +10,18 @@ struct APIEnvelope<Payload: Decodable>: Decodable {
 final class APIClient {
     static let shared = APIClient()
 
-    private let session: URLSession
     private let decoder: JSONDecoder
 
     private init() {
-        let configuration = URLSessionConfiguration.default
-        configuration.timeoutIntervalForRequest = 20
-        configuration.timeoutIntervalForResource = 30
-        // 不使用系统 Cookie 存储：凭证唯一来源是 Keychain，避免被自动写进 URLCache / CookieStorage。
-        configuration.httpCookieStorage = nil
-        configuration.httpShouldSetCookies = false
-        configuration.requestCachePolicy = .reloadIgnoringLocalCacheData
-
-        session = URLSession(configuration: configuration)
-
         let decoder = JSONDecoder()
         decoder.keyDecodingStrategy = .convertFromSnakeCase
         self.decoder = decoder
     }
 
+    /// 发请求并解出 `data`。瞬时故障（超时 / 响应异常）会自动重试一次。
     func fetch<T: Decodable>(_ endpoint: BilibiliEndpoint, as type: T.Type) async throws -> T {
         let request = try endpoint.makeRequest(cookieHeader: CredentialStore.shared.cookieHeader)
-
-        let data: Data
-        let response: URLResponse
-        do {
-            let result = try await session.data(for: request)
-            data = result.0
-            response = result.1
-        } catch {
-            throw APIError.invalidResponse
-        }
-
-        guard let http = response as? HTTPURLResponse else {
-            throw APIError.invalidResponse
-        }
-        guard (200..<300).contains(http.statusCode) else {
-            throw APIError.httpStatus(http.statusCode)
-        }
+        let data = try await send(request, retries: 1)
 
         let envelope: APIEnvelope<T>
         do {
@@ -64,5 +38,31 @@ final class APIClient {
             throw APIError.emptyPayload
         }
         return payload
+    }
+
+    /// 统一出口：状态码校验 + 错误映射 + 退避重试。
+    private func send(_ request: URLRequest, retries: Int) async throws -> Data {
+        var attempt = 0
+        while true {
+            do {
+                let (data, response) = try await BiliSession.api.data(for: request)
+                guard let http = response as? HTTPURLResponse else {
+                    throw APIError.invalidResponse
+                }
+                guard (200..<300).contains(http.statusCode) else {
+                    throw APIError.httpStatus(http.statusCode)
+                }
+                return data
+            } catch {
+                let mapped = APIError.mapped(error)
+                if mapped.isTransient, attempt < retries {
+                    attempt += 1
+                    // 退避 0.7s：给网络一次恢复机会，也不至于把风控惹得更凶。
+                    try? await Task.sleep(nanoseconds: UInt64(0.7 * Double(attempt) * 1_000_000_000))
+                    continue
+                }
+                throw mapped
+            }
+        }
     }
 }

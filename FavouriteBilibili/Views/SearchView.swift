@@ -10,7 +10,7 @@ struct SearchView: View {
             content
                 .navigationTitle("搜索")
                 .navigationDestination(for: VideoSummary.self) { video in
-                    VideoDetailView(video: video)
+                    VideoDetailView(video: video, origin: .search)
                 }
                 .searchable(
                     text: $keyword,

@@ -105,6 +105,15 @@ flowchart LR
   备份为 JSON，与桌面版「新番时间表」格式兼容，可直接导入 `新番数据.json`
 - 管理页：连载 / 已完结分组、批量检测链接、备份导入导出（`ShareLink` 分享文件）
 
+**v1.2.0 · 分页与缓存**
+
+- **首页无限往下加载**：每页 12 条，滑到底自动续页；续页先从缓存池切，池子不够才补最多 6 位 UP
+- **切分组不再清缓存**：以前每轮拉完只保留「当前分组」的 UP，切一次分组就把别的分组缓存删光，切回去又得重拉——现在按 UP 存、只按总量淘汰，分组只决定「从池子里挑谁的内容」，来回切都是秒开
+- **缓存优先出首屏**：缓存池够一页就不发请求，冷启动直接出内容，界面上不做额外提示
+- **点进过的视频会留下本地记录**：标题、简介、UP 信息和封面都落在本机，断网再打开详情页仍有内容。**不含视频文件**，播放仍走官方播放器
+- **缓存管理（我的 → 缓存管理）**：按来源清（关注流 / 追番 / 搜索）、按日期清（1 / 3 / 7 / 30 天前打开过的）、清空关注流列表、一键全清；还能设保留策略——关注流默认永久保留，追番 3 天、搜索 1 天，进页面时自动清过期条目
+- 封面按显示尺寸降采样后落盘（最长边 640），内存与磁盘都设了上限，不会越用越吃内存
+
 ## 目录结构
 
 ```
@@ -118,6 +127,7 @@ FavouriteBilibili/
 └── FavouriteBilibili/
     ├── App/                           # 应用入口、Tab 骨架
     ├── Anime/                         # 追番：数据模型、周计算、本地仓库、抓取与链接检测
+    ├── Cache/                         # 视频信息缓存、封面磁盘缓存、按来源/日期的清理策略
     ├── Models/                        # 接口数据模型（含关注流 FeedVideo / Account）
     ├── Networking/                    # 接口定义、请求客户端、WBI 签名、关注流服务
     ├── Security/                      # Keychain、多账号凭证仓库、登录态
@@ -180,7 +190,7 @@ git push -u origin main
 | 凭证落盘明文 | 登录凭证（SESSDATA / bili_jct / DedeUserID / buvid3）只写入 iOS **Keychain**，`kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly`（仅本机、不同步 iCloud）。 |
 | 凭证被日志带出 | 统一日志出口 `SafeLog` 只输出错误类型与错误码；**不打印** URL 查询串、请求头、Cookie、响应体。 |
 | 凭证被第三方收集 | 所有请求**直连** `api.bilibili.com` / `player.bilibili.com`，没有中间服务器，没有自建后端，没有埋点上报。 |
-| 请求被系统缓存 | `URLSessionConfiguration.httpCookieStorage = nil`、`httpShouldSetCookies = false`，不让系统 Cookie 仓库参与。 |
+| 请求被系统缓存 | 所有出站请求统一走 `BiliSession`：`httpCookieStorage = nil`、`httpShouldSetCookies = false`、`urlCache = nil`，不让系统 Cookie 仓库与 URL 缓存参与。（之前 `FollowFeedService` / `RemoteImage` 各自用了 `URLSession.shared`，等于绕过了这条约定，v1.2.0 已收口。） |
 | 登录页 cookie 残留 | 登录 WebView 使用 `nonPersistent` 数据存储，拿到凭证后立刻写入 Keychain 并随视图销毁。 |
 | 登录过程跳出 App | 登录页拦截 `bilibili://` 等自定义 scheme，并让 WebKit 跳过「尝试拉起关联 App」，登录全程留在登录面板内。 |
 | 登录交付依赖时序 | 用 `WKHTTPCookieStoreObserver` 监听 cookie 变化，`SESSDATA` 一出现立即交付，不依赖页面加载完成回调。 |
@@ -215,6 +225,9 @@ A：B 站对非浏览器请求有风控。本项目已带 `User-Agent` / `Refere
 
 **Q：首页推荐空白？**
 A：推荐接口对未登录用户返回的内容不稳定，登录后再看会更完整。
+
+**Q：缓存会越攒越多吗？**
+A：不会。缓存的是打开过的视频的卡片信息、简介和封面（`Application Support/FavouriteBilibili/video-cache.json` + 封面文件夹），**不含视频文件**。默认策略是关注流永久、追番 3 天、搜索 1 天，进「我的 → 缓存管理」时会自动清过期条目；也可以按来源或日期手动清。
 
 **Q：能不能改成自己的 Bundle Identifier？**
 A：可以。改 `project.pbxproj` 里的 `PRODUCT_BUNDLE_IDENTIFIER`，或在 Sideloadly 里直接改 Bundle ID。免费账号下多个 App 的 Bundle ID 不能重复。

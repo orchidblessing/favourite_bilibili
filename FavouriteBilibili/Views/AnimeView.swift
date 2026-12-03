@@ -19,7 +19,7 @@ struct AnimeView: View {
     @State private var pendingDelete: AnimeItem?
     @State private var toastText: String?
 
-    private let accent = Color(red: 0.98, green: 0.45, blue: 0.60)
+    private let accent = Theme.accent
 
     var body: some View {
         NavigationStack(path: $path) {
@@ -32,7 +32,7 @@ struct AnimeView: View {
             .background(Color(uiColor: .systemGroupedBackground))
             .toolbar(.hidden, for: .navigationBar)
             .navigationDestination(for: VideoSummary.self) { summary in
-                VideoDetailView(video: summary)
+                VideoDetailView(video: summary, origin: .anime)
             }
             .task { await store.loadIfNeeded() }
             .sheet(isPresented: $isEditorPresented, onDismiss: { editorItem = nil }) {

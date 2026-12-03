@@ -1,0 +1,352 @@
+import Foundation
+
+/// 一条「已落地」的视频记录：卡片信息 + 可选详情 + 来源标记。
+///
+/// 注意边界：这里缓存的是**卡片信息、简介和封面**，不是视频文件。
+/// 播放仍然走官方 iframe 播放器，需要联网 —— 所以界面文案统一说「已缓存」而不是「可离线播放」。
+struct CachedVideo: Codable, Identifiable {
+    let bvid: String
+    var title: String
+    var cover: String?
+    var upMid: Int64?
+    var upName: String
+    var upFace: String?
+    var durationText: String
+    var play: Int
+    var pubdate: Int
+    /// 这条视频是从哪些入口进来的。同一视频可能同时属于关注流和追番。
+    var sources: Set<CacheSource>
+    /// 打开过详情页才有；有详情 = 卡片、简介、UP 信息都已落盘。
+    var detail: VideoDetail?
+    var firstCachedAt: Date
+    var lastOpenedAt: Date
+    var detailCachedAt: Date?
+
+    var id: String { bvid }
+
+    var coverURL: URL? { URL.bilibiliImage(cover) }
+    var upAvatarURL: URL? { URL.bilibiliImage(upFace) }
+}
+
+/// 视频信息缓存。
+///
+/// 设计要点：
+/// - **按视频（bvid）存，不按分组存**：这样切分组、切账号都不会互相踩掉对方的缓存，
+///   关注流的分页只负责「从缓存池里切页」，不再顺手删别人的条目。
+/// - **打开过才落条目**：列表本身由 `FollowFeedService` 的 feed-cache 管，
+///   这里只记你真正点进去看过的视频，卡片上的「已缓存」才不至于满屏都是。
+/// - **来源是集合**：清理「追番」不该误删你同时从关注流存的同一条视频。
+@MainActor
+final class VideoCache: ObservableObject {
+    static let shared = VideoCache()
+
+    /// bvid → 条目。
+    @Published private(set) var entries: [String: CachedVideo] = [:]
+    @Published private(set) var policy: CachePolicy = CachePolicy.load()
+    @Published private(set) var stats: CacheStats = .empty
+
+    private var didLoad = false
+    private let ioQueue = DispatchQueue(label: "app.favouritebilibili.video-cache", qos: .utility)
+
+    private init() {}
+
+    // MARK: - 存储位置
+
+    /// `nonisolated`：落盘发生在后台队列里，不能要求主线程隔离。
+    nonisolated private static var fileURL: URL {
+        let manager = FileManager.default
+        let base = manager.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
+            .appendingPathComponent("FavouriteBilibili", isDirectory: true)
+        if !manager.fileExists(atPath: base.path) {
+            try? manager.createDirectory(at: base, withIntermediateDirectories: true)
+        }
+        return base.appendingPathComponent("video-cache.json")
+    }
+
+    private struct CacheFile: Codable {
+        var version: Int
+        var entries: [CachedVideo]
+    }
+
+    // MARK: - 读
+
+    func loadIfNeeded() async {
+        guard !didLoad else { return }
+        didLoad = true
+
+        let url = Self.fileURL
+        if let data = try? Data(contentsOf: url),
+           let file = try? JSONDecoder().decode(CacheFile.self, from: data) {
+            // 用逐条写入而不是 uniqueKeysWithValues：文件损坏出现重复 bvid 时不会崩。
+            var map: [String: CachedVideo] = [:]
+            for entry in file.entries {
+                map[entry.bvid] = entry
+            }
+            entries = map
+        }
+        recalculateCounts()
+        await refreshStats()
+    }
+
+    func detail(for bvid: String) -> VideoDetail? {
+        entries[bvid]?.detail
+    }
+
+    var totalCount: Int { entries.count }
+
+    func count(for source: CacheSource) -> Int {
+        entries.values.reduce(0) { $0 + ($1.sources.contains(source) ? 1 : 0) }
+    }
+
+    /// 最后打开时间早于 `days` 天前的条数，用于清理前的提示。
+    func countOpenedBefore(days: Int) -> Int {
+        guard days > 0 else { return 0 }
+        let cutoff = Calendar.current.date(byAdding: .day, value: -days, to: Date()) ?? Date()
+        return entries.values.reduce(0) { $0 + ($1.lastOpenedAt < cutoff ? 1 : 0) }
+    }
+
+    // MARK: - 写
+
+    /// 打开视频时先记一条（此时详情可能还没到手），保证「已缓存」状态立刻可见。
+    func recordOpen(_ video: VideoSummary, origin: CacheSource) {
+        let now = Date()
+        if var existing = entries[video.bvid] {
+            existing.sources.insert(origin)
+            existing.lastOpenedAt = now
+            if existing.title.isEmpty { existing.title = video.title }
+            if existing.cover == nil { existing.cover = video.coverURL?.absoluteString }
+            if existing.upName.isEmpty { existing.upName = video.ownerName }
+            entries[video.bvid] = existing
+        } else {
+            entries[video.bvid] = CachedVideo(
+                bvid: video.bvid,
+                title: video.title,
+                cover: video.coverURL?.absoluteString,
+                upMid: nil,
+                upName: video.ownerName,
+                upFace: nil,
+                durationText: video.durationText ?? "",
+                play: video.viewCount ?? 0,
+                pubdate: 0,
+                sources: [origin],
+                detail: nil,
+                firstCachedAt: now,
+                lastOpenedAt: now,
+                detailCachedAt: nil
+            )
+        }
+        didMutate()
+    }
+
+    /// 详情到手后补齐条目：标题、封面、UP、简介、统计数据都以详情为准。
+    func saveDetail(_ detail: VideoDetail, origin: CacheSource, summary: VideoSummary? = nil) {
+        let now = Date()
+        var entry = entries[detail.bvid] ?? CachedVideo(
+            bvid: detail.bvid,
+            title: detail.title,
+            cover: detail.pic,
+            upMid: detail.owner.mid,
+            upName: detail.owner.name,
+            upFace: detail.owner.face,
+            durationText: detail.durationText ?? "",
+            play: detail.stat.view ?? 0,
+            pubdate: detail.pubdate ?? 0,
+            sources: [origin],
+            detail: nil,
+            firstCachedAt: now,
+            lastOpenedAt: now,
+            detailCachedAt: nil
+        )
+
+        entry.title = detail.title
+        entry.cover = detail.pic ?? entry.cover
+        entry.upMid = detail.owner.mid
+        entry.upName = detail.owner.name
+        entry.upFace = detail.owner.face
+        entry.durationText = detail.durationText ?? entry.durationText
+        entry.play = detail.stat.view ?? entry.play
+        entry.pubdate = detail.pubdate ?? entry.pubdate
+        entry.detail = detail
+        entry.detailCachedAt = now
+        entry.lastOpenedAt = now
+        entry.sources.insert(origin)
+
+        if let summary {
+            if entry.durationText.isEmpty { entry.durationText = summary.durationText ?? "" }
+            if entry.play == 0 { entry.play = summary.viewCount ?? 0 }
+            if entry.cover == nil { entry.cover = summary.coverURL?.absoluteString }
+        }
+
+        entries[detail.bvid] = entry
+        didMutate()
+    }
+
+    /// 只更新时间戳，不动内容（重新打开已有缓存的视频时用）。
+    func touch(_ bvid: String) {
+        guard var entry = entries[bvid] else { return }
+        entry.lastOpenedAt = Date()
+        entries[bvid] = entry
+        schedulePersist()
+    }
+
+    // MARK: - 清理
+
+    /// 只清某个来源：一条视频若还属于别的来源，则保留条目、只摘掉这个来源标记。
+    @discardableResult
+    func purge(source: CacheSource) async -> Int {
+        await loadIfNeeded()
+
+        let affected = entries.values.filter { $0.sources.contains(source) }
+        var removed: [CachedVideo] = []
+        for entry in affected {
+            var updated = entry
+            updated.sources.remove(source)
+            if updated.sources.isEmpty {
+                entries.removeValue(forKey: entry.bvid)
+                removed.append(entry)
+            } else {
+                entries[entry.bvid] = updated
+            }
+        }
+
+        guard !removed.isEmpty else { return 0 }
+        didMutate()
+        await purgeImages(for: removed)
+        await refreshStats()
+        return removed.count
+    }
+
+    /// 清掉「最后打开时间早于 N 天前」的条目。传 0 或负数时什么都不做。
+    @discardableResult
+    func purge(olderThanDays days: Int) async -> Int {
+        guard days > 0 else { return 0 }
+        await loadIfNeeded()
+
+        let cutoff = Calendar.current.date(byAdding: .day, value: -days, to: Date()) ?? Date()
+        let targets = entries.values.filter { $0.lastOpenedAt < cutoff }
+        guard !targets.isEmpty else { return 0 }
+
+        for entry in targets {
+            entries.removeValue(forKey: entry.bvid)
+        }
+        didMutate()
+        await purgeImages(for: targets)
+        await refreshStats()
+        return targets.count
+    }
+
+    /// 全清：包括封面文件。
+    @discardableResult
+    func purgeAll() async -> Int {
+        await loadIfNeeded()
+        let count = entries.count
+        entries.removeAll()
+        didMutate()
+        _ = await ImageDiskCache.shared.purgeAll()
+        await refreshStats()
+        return count
+    }
+
+    /// 按保留策略自动清理。返回清掉的条数。
+    ///
+    /// 只有「这条视频的全部来源都过期」才删 —— 一条视频若同时在关注流（永久）和追番（3 天），
+    /// 不该因为追番那条规则把它带走。
+    @discardableResult
+    func applyPolicyIfNeeded() async -> Int {
+        await loadIfNeeded()
+        guard policy.enabled else { return 0 }
+
+        let now = Date()
+        let targets = entries.values.filter { entry in
+            entry.sources.allSatisfy { source in
+                let days = policy.days(for: source)
+                guard days > 0 else { return false }
+                let cutoff = Calendar.current.date(byAdding: .day, value: -days, to: now) ?? now
+                return entry.lastOpenedAt < cutoff
+            }
+        }
+        guard !targets.isEmpty else { return 0 }
+
+        for entry in targets {
+            entries.removeValue(forKey: entry.bvid)
+        }
+        didMutate()
+        await purgeImages(for: targets)
+        await refreshStats()
+        return targets.count
+    }
+
+    // MARK: - 策略
+
+    func setRetention(days: Int, for source: CacheSource) {
+        var updated = policy
+        updated.setDays(days, for: source)
+        policy = updated
+        updated.save()
+    }
+
+    func setPolicyEnabled(_ enabled: Bool) {
+        var updated = policy
+        updated.enabled = enabled
+        policy = updated
+        updated.save()
+    }
+
+    // MARK: - 统计
+
+    func refreshStats() async {
+        let imageBytes = await ImageDiskCache.shared.totalBytes()
+        let attributes = try? FileManager.default.attributesOfItem(atPath: Self.fileURL.path)
+        let size = (attributes ?? [:])[.size] as? NSNumber
+        stats.imageBytes = imageBytes
+        stats.metaBytes = size?.int64Value ?? 0
+    }
+
+    private func recalculateCounts() {
+        stats.count = entries.count
+        stats.detailCount = entries.values.reduce(0) { $0 + ($1.detail != nil ? 1 : 0) }
+    }
+
+    // MARK: - 落盘
+
+    private func didMutate() {
+        trimIfNeeded()
+        recalculateCounts()
+        schedulePersist()
+    }
+
+    /// 兜底上限：保留策略可能是「永久」，长期使用不能无限长。
+    /// 超过上限时按最后打开时间淘汰最旧的，不动来源与时间策略。
+    private func trimIfNeeded() {
+        let limit = 600
+        guard entries.count > limit else { return }
+        let kept = entries.values
+            .sorted { $0.lastOpenedAt > $1.lastOpenedAt }
+            .prefix(limit)
+        var map: [String: CachedVideo] = [:]
+        for entry in kept {
+            map[entry.bvid] = entry
+        }
+        entries = map
+    }
+
+    private func schedulePersist() {
+        let snapshot = Array(entries.values)
+        ioQueue.async {
+            guard let data = try? JSONEncoder().encode(CacheFile(version: 1, entries: snapshot)) else {
+                return
+            }
+            try? data.write(to: Self.fileURL, options: .atomic)
+        }
+    }
+
+    private func purgeImages(for targets: [CachedVideo]) async {
+        var urls: [URL] = []
+        for entry in targets {
+            if let cover = entry.coverURL { urls.append(cover) }
+            if let face = entry.upAvatarURL { urls.append(face) }
+        }
+        guard !urls.isEmpty else { return }
+        _ = await ImageDiskCache.shared.purge(urls: urls)
+    }
+}

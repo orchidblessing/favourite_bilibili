@@ -1,7 +1,7 @@
 import SwiftUI
 import UIKit
 
-/// 首页：当前账号关注分组 → 各 UP 最新投稿的瀑布流。
+/// 首页：当前账号关注分组 → 各 UP 最新投稿的瀑布流，支持向下继续加载。
 struct HomeView: View {
     @Binding var selectedTab: AppTab
 
@@ -25,9 +25,20 @@ struct HomeView: View {
                 content
             }
             .background(Color(uiColor: .systemGroupedBackground))
+            .background(
+                // 量一次真实宽度，交给 ViewModel 分列 —— 之前用固定 150 估宽，
+                // 在 393pt 的机器上差了近 20%，两列会越滚越不平。
+                GeometryReader { proxy in
+                    Color.clear
+                        .onAppear { model.updateLayout(width: proxy.size.width) }
+                        .onChange(of: proxy.size.width) { width in
+                            model.updateLayout(width: width)
+                        }
+                }
+            )
             .toolbar(.hidden, for: .navigationBar)
             .navigationDestination(for: VideoSummary.self) { summary in
-                VideoDetailView(video: summary)
+                VideoDetailView(video: summary, origin: .feed)
             }
             .task {
                 if auth.isSignedIn { await model.bootstrap() }
@@ -84,12 +95,12 @@ struct HomeView: View {
                         if let level = auth.level {
                             Text("LV\(level)")
                                 .font(.system(size: 9, weight: .heavy))
-                                .foregroundStyle(Color(red: 0.75, green: 0.55, blue: 0.15))
+                                .foregroundStyle(Theme.levelGold)
                                 .padding(.horizontal, 3)
                                 .padding(.vertical, 1)
                                 .overlay(
                                     RoundedRectangle(cornerRadius: 3, style: .continuous)
-                                        .stroke(Color(red: 0.85, green: 0.68, blue: 0.3).opacity(0.5), lineWidth: 0.8)
+                                        .stroke(Theme.levelGoldStroke.opacity(0.5), lineWidth: 0.8)
                                 )
                         }
                         Image(systemName: "chevron.down")
@@ -110,7 +121,7 @@ struct HomeView: View {
                         .font(.system(size: 14, weight: .semibold))
                         .foregroundStyle(.secondary)
                         .frame(width: 32, height: 32)
-                        .background(Color(uiColor: .tertiarySystemFill), in: Circle())
+                        .background(Theme.fill, in: Circle())
                 }
                 .buttonStyle(.plain)
 
@@ -121,7 +132,7 @@ struct HomeView: View {
                         .font(.system(size: 14, weight: .semibold))
                         .foregroundStyle(.secondary)
                         .frame(width: 32, height: 32)
-                        .background(Color(uiColor: .tertiarySystemFill), in: Circle())
+                        .background(Theme.fill, in: Circle())
                 }
                 .buttonStyle(.plain)
             }
@@ -134,10 +145,10 @@ struct HomeView: View {
     private var avatar: some View {
         Group {
             if let url = auth.avatarURL {
-                RemoteImage(url: url, aspectRatio: 1, cornerRadius: 17)
+                RemoteImage(url: url, aspectRatio: 1, cornerRadius: 17, maxPixel: 160)
             } else {
                 ZStack {
-                    Circle().fill(Color(uiColor: .tertiarySystemFill))
+                    Circle().fill(Theme.fill)
                     Text(auth.isSignedIn ? "B" : "?")
                         .font(.system(size: 14, weight: .bold))
                         .foregroundStyle(.secondary)
@@ -177,7 +188,6 @@ struct HomeView: View {
 
     private func chip(for group: FollowGroup) -> some View {
         let isActive = group.id == model.selectedGroupId
-        let accent = Color(red: 0.98, green: 0.45, blue: 0.60)
 
         return Button {
             model.select(group.id)
@@ -188,14 +198,14 @@ struct HomeView: View {
                 if let count = group.count {
                     Text("\(count)")
                         .font(.system(size: 10))
-                        .foregroundStyle(isActive ? accent.opacity(0.9) : Color.secondary)
+                        .foregroundStyle(isActive ? Theme.accent.opacity(0.9) : Color.secondary)
                 }
             }
-            .foregroundStyle(isActive ? accent : Color.secondary)
+            .foregroundStyle(isActive ? Theme.accent : Color.secondary)
             .padding(.horizontal, 12)
             .padding(.vertical, 7)
-            .background(Capsule().fill(isActive ? accent.opacity(0.16) : Color(uiColor: .tertiarySystemFill)))
-            .overlay(Capsule().stroke(isActive ? accent.opacity(0.35) : Color.clear, lineWidth: 1))
+            .background(Capsule().fill(isActive ? Theme.accent.opacity(0.16) : Theme.fill))
+            .overlay(Capsule().stroke(isActive ? Theme.accent.opacity(0.35) : Color.clear, lineWidth: 1))
         }
         .buttonStyle(.plain)
     }
@@ -209,6 +219,7 @@ struct HomeView: View {
             Text(model.metaText)
                 .font(.system(size: 10.5))
                 .foregroundStyle(.tertiary)
+                .lineLimit(1)
 
             Spacer(minLength: 0)
         }
@@ -266,7 +277,7 @@ struct HomeView: View {
         if case .failed(let message) = model.phase {
             ScrollView {
                 ErrorStateView(message: message) {
-                    Task { await model.loadAll() }
+                    Task { await model.loadGroupsAndFirstPage() }
                 }
                 .padding(.top, 60)
             }
@@ -303,18 +314,18 @@ struct HomeView: View {
                 let height = heights[index]
                 VStack(alignment: .leading, spacing: 7) {
                     RoundedRectangle(cornerRadius: 10, style: .continuous)
-                        .fill(Color(uiColor: .tertiarySystemFill))
+                        .fill(Theme.fill)
                         .frame(height: height)
                     RoundedRectangle(cornerRadius: 4, style: .continuous)
-                        .fill(Color(uiColor: .tertiarySystemFill))
+                        .fill(Theme.fill)
                         .frame(height: 10)
                     RoundedRectangle(cornerRadius: 4, style: .continuous)
-                        .fill(Color(uiColor: .tertiarySystemFill))
+                        .fill(Theme.fill)
                         .frame(width: 88, height: 10)
                 }
                 .padding(6)
                 .background(
-                    Color(uiColor: .secondarySystemGroupedBackground),
+                    Theme.card,
                     in: RoundedRectangle(cornerRadius: 13, style: .continuous)
                 )
             }
@@ -331,10 +342,7 @@ struct HomeView: View {
             .padding(.horizontal, 12)
             .padding(.top, 2)
 
-            Text("已经到底了")
-                .font(.system(size: 10.5))
-                .foregroundStyle(.tertiary)
-                .padding(.vertical, 20)
+            footer
         }
         .refreshable { await model.refresh() }
     }
@@ -346,9 +354,53 @@ struct HomeView: View {
                     FeedCardView(video: video)
                 }
                 .buttonStyle(.plain)
+                .onAppear {
+                    // 只在「最后一条」出现时续页 —— LazyVStack 才会按滚动懒创建，
+                    // 把触发点放在卡片上比放在 ScrollView 底部可靠（后者一进页面就 onAppear）。
+                    model.loadMoreIfNeeded(video)
+                }
             }
         }
         .frame(maxWidth: .infinity, alignment: .top)
+    }
+
+    /// 底部状态：自动续页 / 失败重试 / 到底了。
+    @ViewBuilder
+    private var footer: some View {
+        if let error = model.loadMoreError {
+            VStack(spacing: 8) {
+                Text(error)
+                    .font(.system(size: 11))
+                    .foregroundStyle(.secondary)
+                    .multilineTextAlignment(.center)
+                Button {
+                    Task { await model.loadMore() }
+                } label: {
+                    Text("重试")
+                        .font(.system(size: 12, weight: .semibold))
+                        .foregroundStyle(Theme.accent)
+                        .padding(.horizontal, 16)
+                        .padding(.vertical, 7)
+                        .background(Theme.accent.opacity(0.12), in: Capsule())
+                }
+                .buttonStyle(.plain)
+            }
+            .padding(.vertical, 18)
+        } else if model.hasMore {
+            HStack(spacing: 8) {
+                ProgressView().controlSize(.small)
+                Text(model.isLoadingMore ? "正在加载更多…" : "继续下滑加载更多")
+                    .font(.system(size: 11))
+                    .foregroundStyle(.tertiary)
+            }
+            .frame(maxWidth: .infinity)
+            .padding(.vertical, 20)
+        } else if !model.videos.isEmpty {
+            Text("没有更多了")
+                .font(.system(size: 10.5))
+                .foregroundStyle(.tertiary)
+                .padding(.vertical, 20)
+        }
     }
 
     private func shortName(_ group: FollowGroup) -> String {
@@ -363,7 +415,12 @@ struct HomeView: View {
 final class FollowFeedViewModel: ObservableObject {
     @Published private(set) var groups: [FollowGroup] = [.all]
     @Published private(set) var videos: [FeedVideo] = []
+    @Published private(set) var leftColumn: [FeedVideo] = []
+    @Published private(set) var rightColumn: [FeedVideo] = []
     @Published private(set) var phase: LoadingPhase = .idle
+    @Published private(set) var hasMore = false
+    @Published private(set) var isLoadingMore = false
+    @Published private(set) var loadMoreError: String?
     @Published private(set) var updatedAt: Date?
     @Published private(set) var upCount: Int = 0
     /// 冷启动第一帧就落在「排序第一位」，而不是固定的「全部关注」。
@@ -372,40 +429,21 @@ final class FollowFeedViewModel: ObservableObject {
     private var didBootstrap = false
     /// 分组列表到手后是否已经按默认页落位；只做一次，之后尊重用户手动切换。
     private var hasPickedInitialGroup = false
+    private var columnWidth: CGFloat = 0
+    /// 每次切分组 / 换账号自增，用来作废在途请求，避免旧结果覆盖新页面。
+    private var generation = 0
 
     nonisolated init() {}
 
-    // MARK: 派生数据
-
-    var leftColumn: [FeedVideo] { columns.0 }
-    var rightColumn: [FeedVideo] { columns.1 }
-
-    private var columns: ([FeedVideo], [FeedVideo]) {
-        var left: [FeedVideo] = []
-        var right: [FeedVideo] = []
-        var leftHeight: CGFloat = 0
-        var rightHeight: CGFloat = 0
-
-        for video in videos {
-            let height = 150 / max(video.coverAspect, 1) + 58
-            if leftHeight <= rightHeight {
-                left.append(video)
-                leftHeight += height
-            } else {
-                right.append(video)
-                rightHeight += height
-            }
-        }
-        return (left, right)
-    }
+    // MARK: - 派生数据
 
     var newCount: Int {
         videos.filter { $0.isNew }.count
     }
 
     var metaText: String {
-        var parts: [String] = ["共 \(videos.count) 条"]
-        if newCount > 0 { parts.append("\(newCount) 条带 NEW") }
+        var parts: [String] = ["已加载 \(videos.count) 条"]
+        if newCount > 0 { parts.append("\(newCount) 条 NEW") }
         parts.append("\(upCount) 位 UP")
         if let stamp = updatedAt {
             parts.append("更新于 \(Self.relative(stamp))")
@@ -413,7 +451,7 @@ final class FollowFeedViewModel: ObservableObject {
         return parts.joined(separator: " · ")
     }
 
-    // MARK: 加载
+    // MARK: - 加载
 
     func bootstrap() async {
         guard !didBootstrap else { return }
@@ -426,55 +464,116 @@ final class FollowFeedViewModel: ObservableObject {
             selectedGroupId = FeedGroupOrder.defaultGroupId
         }
 
-        await loadAll()
+        await loadGroupsAndFirstPage()
     }
 
-    func loadAll() async {
+    /// 先拿分组列表，再拉第一页。失败重试也走这里。
+    func loadGroupsAndFirstPage() async {
+        generation += 1
+        let token = generation
+
         if videos.isEmpty { phase = .loading }
+        loadMoreError = nil
 
         do {
             let fetched = try await FollowFeedService.shared.groups()
+            guard token == generation else { return }
             groups = ordered(fetched)
             applyDefaultSelectionIfNeeded()
         } catch {
             SafeLog.error(error)
-            if videos.isEmpty { phase = .failed(Self.message(for: error)) }
-            return
+            guard token == generation else { return }
+            // 分组列表拿不到（多半是断网）：不直接判失败 —— 先按本地默认分组把缓存翻出来；
+            // 如果真的一条缓存都没有，下面的 loadFirstPage 会把网络错误透出来。
         }
 
-        await loadFeed()
+        await loadFirstPage(token: token)
     }
 
-    func loadFeed(force: Bool = false) async {
+    private func loadFirstPage(token: Int) async {
         if videos.isEmpty { phase = .loading }
 
         do {
-            let snapshot = try await FollowFeedService.shared.makeFeed(
-                tagId: selectedGroupId,
-                forceRefresh: force
-            )
-            videos = snapshot.videos
-            upCount = snapshot.upCount
-            updatedAt = snapshot.updatedAt
+            let page = try await FollowFeedService.shared.firstPage(tagId: selectedGroupId)
+            guard token == generation else { return }
+            apply(page, replacing: true)
             phase = .loaded
         } catch {
             SafeLog.error(error)
-            if videos.isEmpty {
-                phase = .failed(Self.message(for: error))
-            }
+            guard token == generation else { return }
+            if videos.isEmpty { phase = .failed(Self.message(for: error)) }
         }
     }
 
+    /// 向下续页。
+    func loadMore() async {
+        guard hasMore, !isLoadingMore, !videos.isEmpty, loadMoreError == nil else { return }
+
+        isLoadingMore = true
+        let token = generation
+        defer { isLoadingMore = false }
+
+        do {
+            let page = try await FollowFeedService.shared.nextPage(tagId: selectedGroupId)
+            guard token == generation else { return }
+
+            guard !page.videos.isEmpty else {
+                // 缓存池切完了、也没有可补的 UP：先停住。下拉刷新会重新开一轮。
+                hasMore = false
+                return
+            }
+            apply(page, replacing: false)
+        } catch {
+            SafeLog.error(error)
+            guard token == generation else { return }
+            loadMoreError = Self.message(for: error)
+        }
+    }
+
+    /// 最后一张卡片出现时续页。
+    ///
+    /// 触发点放在卡片上而不是 ScrollView 底部：`ScrollView` 的内容是立即创建的，
+    /// 底部视图一进页面就 `onAppear`，会变成「一打开就连拉两页」。
+    func loadMoreIfNeeded(_ video: FeedVideo) {
+        guard video.bvid == videos.last?.bvid else { return }
+        Task { await loadMore() }
+    }
+
     func refresh() async {
-        await loadFeed(force: true)
+        let token = generation
+        loadMoreError = nil
+
+        do {
+            let page = try await FollowFeedService.shared.refresh(tagId: selectedGroupId)
+            guard token == generation else { return }
+
+            guard !page.videos.isEmpty else {
+                if videos.isEmpty {
+                    phase = .failed("这一轮没取到内容，稍后再试。")
+                }
+                return
+            }
+            apply(page, replacing: true)
+            phase = .loaded
+        } catch {
+            SafeLog.error(error)
+            guard token == generation else { return }
+            if videos.isEmpty { phase = .failed(Self.message(for: error)) }
+        }
     }
 
     func select(_ id: Int64) {
         guard id != selectedGroupId else { return }
         selectedGroupId = id
+        generation += 1
         videos = []
+        leftColumn = []
+        rightColumn = []
+        hasMore = false
+        loadMoreError = nil
         phase = .loading
-        Task { await loadFeed() }
+        let token = generation
+        Task { await loadFirstPage(token: token) }
     }
 
     func reloadForAccountChange() async {
@@ -482,18 +581,27 @@ final class FollowFeedViewModel: ObservableObject {
         hasPickedInitialGroup = false
         selectedGroupId = FeedGroupOrder.defaultGroupId
         videos = []
+        leftColumn = []
+        rightColumn = []
         upCount = 0
         updatedAt = nil
+        hasMore = false
+        loadMoreError = nil
         phase = .loading
         await bootstrap()
     }
 
     func unloadForGuest() {
+        generation += 1
         didBootstrap = false
         hasPickedInitialGroup = false
         videos = []
+        leftColumn = []
+        rightColumn = []
         upCount = 0
         updatedAt = nil
+        hasMore = false
+        loadMoreError = nil
         phase = .idle
         groups = [.all]
         selectedGroupId = FollowGroup.allId
@@ -513,12 +621,68 @@ final class FollowFeedViewModel: ObservableObject {
         }
     }
 
-    // MARK: 默认分组
+    // MARK: - 布局
+
+    /// 用真实列宽分列。估算卡片高度：封面按宽高比，标题最多两行，再加 UP 行。
+    func updateLayout(width: CGFloat) {
+        let newWidth = max((width - 34) / 2, 120)
+        guard abs(newWidth - columnWidth) > 0.5 else { return }
+        columnWidth = newWidth
+        recomputeColumns()
+    }
+
+    private func apply(_ page: FeedPage, replacing: Bool) {
+        if replacing {
+            videos = page.videos
+        } else {
+            let existing = Set(videos.map { $0.bvid })
+            let fresh = page.videos.filter { !existing.contains($0.bvid) }
+            videos.append(contentsOf: fresh)
+        }
+
+        hasMore = page.hasMore
+        updatedAt = page.updatedAt
+        upCount = page.upCount
+        recomputeColumns()
+    }
+
+    private func recomputeColumns() {
+        guard !videos.isEmpty else {
+            leftColumn = []
+            rightColumn = []
+            return
+        }
+
+        let width = columnWidth > 0 ? columnWidth : 170
+        var left: [FeedVideo] = []
+        var right: [FeedVideo] = []
+        var leftHeight: CGFloat = 0
+        var rightHeight: CGFloat = 0
+
+        for video in videos {
+            let height = cardHeight(for: video, width: width)
+            if leftHeight <= rightHeight {
+                left.append(video)
+                leftHeight += height
+            } else {
+                right.append(video)
+                rightHeight += height
+            }
+        }
+        leftColumn = left
+        rightColumn = right
+    }
+
+    private func cardHeight(for video: FeedVideo, width: CGFloat) -> CGFloat {
+        let aspect = max(video.coverAspect, 0.5)
+        let coverHeight = width / aspect
+        let estimatedLines = min(2, max(1, Int((Double(video.title.count) / 12.0).rounded(.up))))
+        return coverHeight + CGFloat(estimatedLines) * 18 + 40
+    }
+
+    // MARK: - 默认分组
 
     /// 分组列表到手后只做一件事：选中的分组已不存在（被删 / 换了账号）就回退。
-    ///
-    /// 默认页本身在 `bootstrap()` 里已经按 `FeedGroupOrder.defaultGroupId` 落好，
-    /// 这里不再用 `groups.first` 覆盖，避免服务端顺序跟本地排序不一致时把人拽去「全部」。
     private func applyDefaultSelectionIfNeeded() {
         if !groups.contains(where: { $0.id == selectedGroupId }) {
             selectedGroupId = groups.first?.id ?? FollowGroup.allId
@@ -538,7 +702,7 @@ final class FollowFeedViewModel: ObservableObject {
         select(target)
     }
 
-    // MARK: 顺序持久化
+    // MARK: - 顺序持久化
 
     private func ordered(_ fetched: [FollowGroup]) -> [FollowGroup] {
         let saved = FeedGroupOrder.savedIds
@@ -556,7 +720,7 @@ final class FollowFeedViewModel: ObservableObject {
         return result
     }
 
-    // MARK: 文案
+    // MARK: - 文案
 
     private static func relative(_ date: Date) -> String {
         let seconds = Date().timeIntervalSince(date)

@@ -42,7 +42,7 @@ struct AnimeQuickAddSheet: View {
     @State private var selectedItemID: String?
     @State private var didPrepare = false
 
-    private let accent = Color(red: 0.98, green: 0.45, blue: 0.60)
+    private let accent = Theme.accent
 
     init(
         bvid: String,

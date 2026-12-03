@@ -3,8 +3,11 @@ import UIKit
 
 struct VideoDetailView: View {
     let video: VideoSummary
+    /// 这条视频是从哪个入口点进来的：影响缓存来源标记与「按来源清理」的归属。
+    var origin: CacheSource = .feed
 
     @EnvironmentObject private var animeStore: AnimeStore
+    @EnvironmentObject private var videoCache: VideoCache
     @Environment(\.openURL) private var openURL
     @State private var detail: VideoDetail?
     @State private var loadError: String?
@@ -102,7 +105,6 @@ struct VideoDetailView: View {
             await loadDetail()
         }
     }
-
     /// 这条视频是不是已经作为主链接 / 备用链接存在追番列表里。
     private var isTracked: Bool {
         animeStore.items.contains { item in
@@ -171,13 +173,28 @@ struct VideoDetailView: View {
 
     @MainActor
     private func loadDetail() async {
-        guard detail == nil else { return }
+        // 先落一条缓存记录（同时刷新「最后打开时间」，保留策略按它算）。
+        // 这样断网再进来，标题、简介和 UP 信息都还在。
+        videoCache.recordOpen(video, origin: origin)
+
+        // 本地有详情就先用它渲染，断网也不至于白屏。
+        if detail == nil, let cached = videoCache.detail(for: video.bvid) {
+            detail = cached
+        }
+
         do {
-            detail = try await APIClient.shared.fetch(.videoDetail(bvid: video.bvid), as: VideoDetail.self)
+            let fetched = try await APIClient.shared.fetch(.videoDetail(bvid: video.bvid), as: VideoDetail.self)
+            detail = fetched
             loadError = nil
+            videoCache.saveDetail(fetched, origin: origin, summary: video)
         } catch {
             SafeLog.error(error)
-            loadError = error.localizedDescription
+            if detail == nil {
+                loadError = error.localizedDescription
+            } else {
+                // 有缓存时降级成提示，不打断阅读。
+                loadError = "网络没连上，正在显示本地缓存。"
+            }
         }
     }
 
@@ -206,4 +223,5 @@ struct VideoDetailView: View {
         )
     }
     .environmentObject(AnimeStore())
+    .environmentObject(VideoCache.shared)
 }

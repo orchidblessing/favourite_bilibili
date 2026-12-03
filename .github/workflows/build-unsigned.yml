@@ -8,12 +8,13 @@ name: Build Unsigned IPA
 # 为什么编译必须在这里做：维护者本机是 Windows，没有 Xcode / macOS，本地只写代码。
 # 触发方式：
 #   1) push / PR 到 main —— 自动构建（改 md、LICENSE、Issue 模板不会触发）
-#   2) Actions 页手动 Run workflow，分支可选 dev 等任意分支 —— 日常验证编译用，
-#      产物同样能下载，但不会进入 main。
+#   2) push 到 dev —— 自动构建。维护者本机没有 Xcode，dev 上的提交同样需要编译验证；
+#      同时这也是 Actions 页面 dispatch 抽风时的备用入口（"Workflow could not be run"）
+#   3) Actions 页手动 Run workflow，分支可选任意分支 —— 产物能下载，但不会进入 main。
 
 on:
   push:
-    branches: [main]
+    branches: [main, dev]
     paths-ignore:
       - "**.md"
       - "LICENSE"

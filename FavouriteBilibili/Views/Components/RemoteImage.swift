@@ -20,6 +20,8 @@ struct RemoteImage: View {
 
     @State private var image: UIImage?
     @State private var isLoading = false
+    /// 当前这次加载对应的 URL，用来丢弃「上一个图源」的迟到结果。
+    @State private var requestedURL: URL?
 
     private static let memoryCache: NSCache<NSURL, UIImage> = {
         let cache = NSCache<NSURL, UIImage>()
@@ -62,10 +64,20 @@ struct RemoteImage: View {
 
     @MainActor
     private func load() async {
-        guard let url else { return }
+        guard let url else {
+            requestedURL = nil
+            image = nil
+            isLoading = false
+            return
+        }
+
+        // 换图源（编辑页改封面地址、换账号头像）时先把上一张清掉：
+        // 否则新地址加载失败会一直显示旧图，看起来像是「抓取成功」。
+        if requestedURL != url { image = nil }
+        requestedURL = url
 
         if let cached = Self.memoryCache.object(forKey: url as NSURL) {
-            image = cached
+            store(cached, for: url)
             return
         }
 
@@ -91,6 +103,8 @@ struct RemoteImage: View {
     }
 
     private func store(_ image: UIImage, for url: URL) {
+        // 迟到的结果不回填：URL 已经换人了，这一张属于上一个图源。
+        guard requestedURL == url else { return }
         Self.memoryCache.setObject(image, forKey: url as NSURL, cost: image.decodedByteCost)
         self.image = image
     }

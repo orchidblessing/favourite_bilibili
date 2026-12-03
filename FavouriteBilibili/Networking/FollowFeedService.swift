@@ -7,7 +7,8 @@ struct FeedPage {
     let hasMore: Bool
     /// 缓存池里一共有多少位 UP。
     let upCount: Int
-    let updatedAt: Date
+    /// 这批内容真正拉到手的时间。缓存首屏时是上一次抓取的时间，不是「现在」。
+    let updatedAt: Date?
 }
 
 /// 一页搜索结果。`hasMore` 由接口返回的 `numPages` 推导，界面据此决定要不要继续翻。
@@ -43,7 +44,8 @@ actor FollowFeedService {
     private let videosPerUp = 8
     private let minRequestInterval: TimeInterval = 0.4
     private let mixinTTL: TimeInterval = 6 * 3600
-    private let maxCachedUps = 90
+    /// 缓存下限（位 UP）。真实上限见 `maxCachedUps`。
+    private let minCachedUps = 90
     private let membersTTL: TimeInterval = 10 * 60
     private let searchPageSize = 20
 
@@ -98,13 +100,12 @@ actor FollowFeedService {
 
         var session = FeedSession()
         session.pool = buildPool(members: members)
-        session.updatedAt = Date()
+        session.updatedAt = latestCacheTime(members: members)
 
         // 池子不足一页：补一批 UP 再切。
         if session.pool.count < Self.pageSize {
-            let result = await fetchBatch(members: members, startIndex: session.lastUpIndex)
+            let result = await fetchBatch(members: members)
             session.exhausted = result.exhausted
-            session.lastUpIndex = result.nextIndex
             if result.fetched > 0 {
                 session.pool = buildPool(members: members)
                 session.updatedAt = Date()
@@ -133,14 +134,14 @@ actor FollowFeedService {
             // 没走过首屏（比如从后台恢复）：拿缓存池当底。
             session = FeedSession()
             session.pool = buildPool(members: members)
+            session.updatedAt = latestCacheTime(members: members)
         }
 
         var page = slice(from: &session, limit: Self.pageSize)
 
         let remaining = remainingCount(in: session)
         if page.count < Self.pageSize || remaining < Self.pageSize {
-            let result = await fetchBatch(members: members, startIndex: session.lastUpIndex)
-            session.lastUpIndex = result.nextIndex
+            let result = await fetchBatch(members: members)
             if result.fetched > 0 {
                 session.pool = buildPool(members: members)
                 session.updatedAt = Date()
@@ -158,23 +159,46 @@ actor FollowFeedService {
         return makePage(page: page, session: session)
     }
 
-    /// 下拉刷新：强制补一批 UP，游标回到最新。
+    /// 下拉刷新：补一批 UP，只把「比已加载部分更新、且还没发过」的条目交给界面。
+    ///
+    /// 关键是**不重置会话**：`served` 与 `cursor` 都保留。所以界面可以把这批新内容插在最前面，
+    /// 而「继续下滑」依然从原来的游标往下翻 —— 既不会重复，也不会把已加载的分页丢掉
+    /// （旧实现每次都从池子顶部重新切 12 条，刷一下就退回第一页）。
     func refresh(tagId: Int64) async throws -> FeedPage {
         try await prepare()
         let members = try await loadMembers(tagId: tagId)
 
-        var session = FeedSession()
-        session.pool = buildPool(members: members)
+        var session = sessions[tagId] ?? FeedSession()
+        if session.pool.isEmpty {
+            session.pool = buildPool(members: members)
+            session.updatedAt = latestCacheTime(members: members)
+        }
 
-        let result = await fetchBatch(members: members, startIndex: 0, force: true)
-        session.exhausted = result.exhausted
-        session.lastUpIndex = result.nextIndex
+        let result = await fetchBatch(members: members, force: true)
         if result.fetched > 0 {
             session.pool = buildPool(members: members)
             session.updatedAt = Date()
         }
 
-        let page = slice(from: &session, limit: Self.pageSize)
+        let page: [FeedVideo]
+        if session.cursor == nil {
+            // 还没有分页上下文（首屏没走成，直接下拉）：按首屏处理，别把池子提前标成「已发」。
+            page = slice(from: &session, limit: Self.pageSize)
+        } else {
+            // 游标之上（更新）且没发过的，就是这一轮的新内容。
+            let fresh = session.pool.filter { video in
+                guard !session.served.contains(video.bvid) else { return false }
+                guard let cursor = session.cursor else { return true }
+                return (video.pubdate, video.bvid) > (cursor.pubdate, cursor.bvid)
+            }
+            // 全部标成已发：这些条目都在游标之上，「继续下滑」按游标往下走是取不到它们的，
+            // 不标记就会在每次刷新时重复出现。极端积压时只把最新一页交给界面，其余等下次冷启动。
+            for video in fresh {
+                session.served.insert(video.bvid)
+            }
+            page = Array(fresh.prefix(Self.pageSize))
+        }
+
         sessions[tagId] = session
         return makePage(page: page, session: session)
     }
@@ -227,11 +251,9 @@ actor FollowFeedService {
         var pool: [FeedVideo] = []
         var served: Set<String> = []
         var cursor: FeedCursor?
-        var updatedAt: Date = .distantPast
+        var updatedAt: Date?
         /// 没有更多可补的 UP 了。
         var exhausted: Bool = false
-        /// 轮换补 UP 的起点，避免每次都从名单头部那几位开始。
-        var lastUpIndex: Int = 0
     }
 
     /// 单个 UP 的抓取结果，带错误一起穿过 `TaskGroup`（子任务里不好直接抛给外层）。
@@ -302,17 +324,23 @@ actor FollowFeedService {
         )
     }
 
+    /// 这个分组里最近一次「真的把数据拉回来」的时间。
+    ///
+    /// 首屏常常直接吃缓存、一个请求都不发，这时候显示「更新于 刚刚」是在骗人：
+    /// 内容可能已经是 12 小时前的。取缓存时间才让「新不新」可判断。
+    private func latestCacheTime(members: [FeedUp]) -> Date? {
+        members.compactMap { cache.ups[String($0.mid)]?.at }.max()
+    }
+
     // MARK: - 补 UP
 
-    /// 补一批 UP 的投稿。
-    /// 返回值里带 `nextIndex`，由调用方写回 session —— 避免 async 函数用 `inout` 参数。
+    /// 补一批 UP 的投稿。返回本次成功拉到几位、以及「后面还有没有待补的」。
     private func fetchBatch(
         members: [FeedUp],
-        startIndex: Int = 0,
         force: Bool = false
-    ) async -> (fetched: Int, exhausted: Bool, nextIndex: Int) {
+    ) async -> (fetched: Int, exhausted: Bool) {
         // 已知断网：不再逐位试，直接把这一轮当成「补不动」。
-        guard !networkUnavailable else { return (0, true, startIndex) }
+        guard !networkUnavailable else { return (0, true) }
 
         let now = Date()
         var stale: [FeedUp] = []
@@ -329,7 +357,7 @@ actor FollowFeedService {
             }
         }
 
-        guard !stale.isEmpty else { return (0, true, startIndex) }
+        guard !stale.isEmpty else { return (0, true) }
 
         // 越久没更新的越先补，避免每次刷新都只碰名单头部那几位。
         stale.sort { left, right in
@@ -338,7 +366,11 @@ actor FollowFeedService {
             return a < b
         }
 
-        let targets = Array(rotate(stale, by: startIndex).prefix(upsPerRun))
+        // 从「最久没刷的前 3 倍名额」里随机挑：完全不随机的话，一批固定 6 位会反复被刷，
+        // 名单中后段很难轮到；全池随机又会把陈旧度抹平。窗口内洗牌是两者的折中。
+        let window = Array(stale.prefix(min(stale.count, upsPerRun * 3)))
+        let targets = Array(window.shuffled().prefix(upsPerRun))
+
         var fetched = 0
         var cursor = 0
         var stopped = false
@@ -391,9 +423,10 @@ actor FollowFeedService {
         trimCache()
         saveCache()
 
-        // 本次之后还剩多少待补的人（失败的那几位仍算待补）。
-        let stillStale = max(stale.count - upsPerRun, 0)
-        return (fetched, stillStale == 0, startIndex + fetched)
+        // 本轮把候选全试过了才算「补不动」。中途被风控 / 断网打断时不能这么算 ——
+        // 那样会误判成「没有更多了」，用户只能下拉刷新才能继续翻。失败的几位下次仍在 stale 里。
+        let exhausted = !stopped && stale.count <= targets.count
+        return (fetched, exhausted)
     }
 
     /// 拉单个 UP 的投稿，把结果和错误都带回来，方便放进 `TaskGroup`。
@@ -406,19 +439,24 @@ actor FollowFeedService {
         }
     }
 
-    private func rotate(_ list: [FeedUp], by offset: Int) -> [FeedUp] {
-        guard !list.isEmpty, offset > 0 else { return list }
-        let index = offset % list.count
-        return Array(list[index...]) + Array(list[..<index])
-    }
-
     /// 只按总量淘汰，不再按分组裁剪 —— 切分组不该把别的分组的缓存删掉。
+    /// 上限不是写死的 90，而是「至少 90，且不小于已知的分组成员总数」。
+    /// 之前固定 90，可「全部关注」最多能拉 150 人：关注超过 90 位时，每次刷新补 6 位、
+    /// 同时把 6 位挤出去，池子永远在原地打转，剩下几十位的投稿怎么翻都刷不到。
     private func trimCache() {
-        guard cache.ups.count > maxCachedUps else { return }
+        let limit = maxCachedUps
+        guard cache.ups.count > limit else { return }
         let kept = cache.ups
             .sorted { $0.value.at > $1.value.at }
-            .prefix(maxCachedUps)
+            .prefix(limit)
         cache.ups = Dictionary(uniqueKeysWithValues: kept.map { ($0.key, $0.value) })
+    }
+
+    private var maxCachedUps: Int {
+        // 各分组成员快照加起来是「上界」，把同一个 UP 在多个分组里重复计入也没关系 ——
+        // 这里要的是「别把谁挤掉」，宁可多留一点。
+        let known = (cache.members ?? [:]).values.reduce(0) { $0 + $1.members.count }
+        return max(minCachedUps, known)
     }
 
     // MARK: - 成员

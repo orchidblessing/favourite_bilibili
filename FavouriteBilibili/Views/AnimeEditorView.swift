@@ -29,7 +29,9 @@ struct AnimeEditorView: View {
         _link = State(initialValue: item?.url ?? "")
         _cover = State(initialValue: item?.cover ?? "")
         _day = State(initialValue: item?.day ?? AnimeWeek.weekdayIndex(of: Date()))
-        _time = State(initialValue: (item?.time).flatMap { $0.isEmpty ? nil : $0 } ?? AnimeTime.defaultText)
+        // 空时间要保持「时间未定」，不能兜底成 22:00 —— 否则编辑一次没填时间的番，
+        // 保存后就凭空多出一个 22:00 的更新时刻。
+        _time = State(initialValue: item?.time ?? AnimeTime.defaultText)
         _episode = State(initialValue: item?.displayEpisode(autoAdvance: autoAdvance) ?? 1)
         _total = State(initialValue: item?.total ?? 0)
         _note = State(initialValue: item?.note ?? "")

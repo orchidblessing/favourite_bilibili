@@ -45,7 +45,7 @@ struct SearchView: View {
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
         case .failed(let message):
             ErrorStateView(message: message) {
-                Task { await search() }
+                Task { await retrySearch() }
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
         case .loaded:
@@ -118,8 +118,8 @@ struct SearchView: View {
     }
 
     @MainActor
-    private func search() async {
-        let query = keyword.trimmingCharacters(in: .whitespacesAndNewlines)
+    private func search(_ raw: String? = nil) async {
+        let query = (raw ?? keyword).trimmingCharacters(in: .whitespacesAndNewlines)
         guard !query.isEmpty else { return }
 
         activeKeyword = query
@@ -142,6 +142,14 @@ struct SearchView: View {
             results = []
             phase = .failed(error.localizedDescription)
         }
+    }
+
+    /// 重试沿用「上一次真正搜过的词」。
+    /// 直接读输入框会在「改了文字但没提交，然后点重试」时串成另一个词，用户看到的结果和失败那次对不上。
+    @MainActor
+    private func retrySearch() async {
+        let previous = activeKeyword.isEmpty ? keyword : activeKeyword
+        await search(previous)
     }
 
     @MainActor

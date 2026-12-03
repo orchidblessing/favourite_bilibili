@@ -7,7 +7,7 @@ import WebKit
 /// 这里刻意不自行解析播放地址（不涉及 dash / 加密流解析），只嵌入 B 站官方提供的
 /// `player.bilibili.com` 播放页，版权与播放统计仍归官方，也避免触碰付费内容的接口边界。
 ///
-/// 官方移动播放页（`mbplayer.html`）有三处与原生客户端不一致的行为，这里用注入脚本补齐：
+/// 官方移动播放页（`mbplayer.html`）有几处与原生客户端不一致的行为，这里用注入脚本补齐：
 /// 1. 播放器把 `<video>` 的 `onclick` 直接接到 `PAGE_CLICK -> videoToggle()`，也就是
 ///    「点一下画面就切播放/暂停」，没有单击/双击之分。注入脚本在捕获阶段接管这个点击，
 ///    还原成原生客户端的语义：单击切控件显隐、双击切播放状态。
@@ -17,8 +17,14 @@ import WebKit
 /// 3. 全屏只是把播放器容器 `position: fixed` 撑满 iframe，跨不出宿主边界，在 WebView 里
 ///    等价于没有反应。注入脚本轮询 `player.isFullScreen()`，状态一变就通知原生把 WebView
 ///    移进横屏全屏容器，退出时再移回来。
+/// 4. 播放器没有倍速、也不记进度。这两件事由脚本补：倍速直接改 `video.playbackRate`
+///    并在轮询里兜底重设（换源会把它重置回 1），进度按 8 秒一次回传给原生落盘。
 struct BilibiliPlayerView: UIViewRepresentable {
     let bvid: String
+    /// 上次看到的位置（秒）。0 表示从头开始。
+    var startAt: Double = 0
+    /// 宿主用它下发倍速、收播放进度；不传也能正常播放。
+    var controller: PlayerController? = nil
 
     func makeCoordinator() -> Coordinator {
         Coordinator()
@@ -27,26 +33,38 @@ struct BilibiliPlayerView: UIViewRepresentable {
     func makeUIView(context: Context) -> PlayerHostView {
         let host = PlayerHostView(frame: .zero)
         context.coordinator.host = host
+        context.coordinator.controller = controller
+        controller?.attach(context.coordinator.webView)
         context.coordinator.attachWebView(into: host)
-        context.coordinator.load(bvid: bvid)
+        context.coordinator.load(bvid: bvid, startAt: startAt)
+        context.coordinator.applyRate(controller?.rate)
         return host
     }
 
     func updateUIView(_ host: PlayerHostView, context: Context) {
         context.coordinator.host = host
+        context.coordinator.controller = controller
+        controller?.attach(context.coordinator.webView)
         context.coordinator.attachWebView(into: host)
-        context.coordinator.load(bvid: bvid)
+        context.coordinator.load(bvid: bvid, startAt: startAt)
+        context.coordinator.applyRate(controller?.rate)
     }
 
-    static func playerURL(bvid: String) -> URL? {
+    static func playerURL(bvid: String, startAt: Double = 0) -> URL? {
         var components = URLComponents(string: "https://player.bilibili.com/player.html")
-        components?.queryItems = [
+        var items = [
             URLQueryItem(name: "bvid", value: bvid),
             URLQueryItem(name: "autoplay", value: "0"),
             URLQueryItem(name: "high_quality", value: "1"),
             URLQueryItem(name: "danmaku", value: "1"),
             URLQueryItem(name: "as_wide", value: "1")
         ]
+        // `t` 就是播放页自己的「从第几秒开始」。注入脚本还会再兜一次 seek，
+        // 万一这个参数被播放器忽略，也能落到上次的位置。
+        if startAt.isFinite, startAt >= 5 {
+            items.append(URLQueryItem(name: "t", value: String(Int(startAt))))
+        }
+        components?.queryItems = items
         return components?.url
     }
 
@@ -62,6 +80,12 @@ struct BilibiliPlayerView: UIViewRepresentable {
       var tapWindow = 250;
       var lastTapAt = 0;
       var lastFullscreen = null;
+
+      // 倍速 / 续播 / 进度上报的状态。都由原生通过 window.__fb* 下发。
+      var desiredRate = 1;
+      var startAt = null;
+      var startApplied = false;
+      var lastReportAt = 0;
 
       function post(payload) {
         try {
@@ -272,6 +296,65 @@ struct BilibiliPlayerView: UIViewRepresentable {
         window.setTimeout(function () { nudging = false; }, 120);
       }
 
+      // MARK: - 倍速 / 续播 / 进度
+
+      // 倍速不直接改一次就算完：换清晰度、切 P、播放器重建 video 元素都会把它重置回 1，
+      // 所以由轮询持续校正到 desiredRate。
+      function applyRate() {
+        var video = activeVideo();
+        if (!video) { return; }
+        if (Math.abs(video.playbackRate - desiredRate) <= 0.01) { return; }
+        try { video.playbackRate = desiredRate; } catch (error) {}
+      }
+
+      // 续播只在拿到 duration 之后做一次：太早 seek 会被播放器丢掉，
+      // 太晚会把用户已经拖动过的进度又拉回去。
+      function applyStart() {
+        if (startApplied || startAt === null) { return; }
+        var video = activeVideo();
+        if (!video || !isFinite(video.duration) || video.duration <= 0) { return; }
+        // 已经落在附近（t= 参数生效了）就不动它
+        if (Math.abs(video.currentTime - startAt) <= 3) { startApplied = true; return; }
+        // 距离片尾太近就别往回跳了，当作看完了
+        if (startAt > video.duration - 10) { startApplied = true; return; }
+        try { video.currentTime = startAt; } catch (error) {}
+        startApplied = true;
+      }
+
+      function reportProgress(force) {
+        var video = activeVideo();
+        if (!video || !isFinite(video.currentTime)) { return; }
+        var now = Date.now();
+        if (!force && now - lastReportAt < 8000) { return; }
+        lastReportAt = now;
+        var duration = (isFinite(video.duration) && video.duration > 0) ? video.duration : 0;
+        post({ type: 'progress', t: video.currentTime, duration: duration });
+      }
+
+      window.__fbSetRate = function (rate) {
+        var value = Number(rate);
+        desiredRate = (isFinite(value) && value > 0) ? value : 1;
+        applyRate();
+      };
+
+      window.__fbSeekTo = function (seconds) {
+        var value = Number(seconds);
+        if (!isFinite(value) || value <= 0) { return; }
+        startAt = value;
+        startApplied = false;
+        applyStart();
+      };
+
+      window.__fbReportProgress = function () { reportProgress(true); };
+
+      // 非冒泡事件（pause / ended）在捕获阶段一样能收到，挂在 document 上就够了。
+      document.addEventListener('pause', function () { reportProgress(true); }, true);
+      document.addEventListener('ended', function () { reportProgress(true); }, true);
+      document.addEventListener('visibilitychange', function () {
+        if (document.visibilityState === 'hidden') { reportProgress(true); }
+      }, false);
+      window.addEventListener('pagehide', function () { reportProgress(true); });
+
       if (document.head) {
         injectLayoutFix();
       } else {
@@ -313,6 +396,10 @@ struct BilibiliPlayerView: UIViewRepresentable {
       window.setInterval(function () {
         // 播放器换源 / 切全屏会重建控件栏，按钮跟着丢，这里顺手补回来。
         ensureSeekButtons();
+        // 倍速可能被播放器重置，续播要等 metadata，进度按节流上报。
+        applyRate();
+        applyStart();
+        reportProgress(false);
         var instance = player();
         if (!instance || typeof instance.isFullScreen !== 'function') { return; }
         var active = false;
@@ -328,6 +415,91 @@ struct BilibiliPlayerView: UIViewRepresentable {
       }, 800);
     })();
     """
+}
+
+// MARK: - 原生 → 播放页的控制通道
+
+/// 从原生向播放页下发控制指令（倍速 / 续播），并接收播放进度。
+///
+/// 只是一层薄封装：真正干活的是注入脚本里的 `window.__fb*` 函数。
+/// WebView 用 `weak` 持有：全屏时它会被挪到另一个容器上，引用本身不用跟着换。
+final class PlayerController: ObservableObject {
+    weak var webView: WKWebView?
+    /// 目标倍速。播放器换源 / 切清晰度会把它重置回 1，注入脚本按这个值持续校正。
+    private(set) var rate: Double = 1.0
+
+    func attach(_ webView: WKWebView) {
+        self.webView = webView
+    }
+
+    /// 设置倍速。取值收在 0.25~4 之间，避免误传把播放器搞坏。
+    func setRate(_ rate: Double) {
+        let value = min(max(rate, 0.25), 4)
+        self.rate = value
+        evaluate("window.__fbSetRate && window.__fbSetRate(\(value))")
+    }
+
+    func seek(to seconds: Double) {
+        guard seconds.isFinite, seconds > 0 else { return }
+        evaluate("window.__fbSeekTo && window.__fbSeekTo(\(seconds))")
+    }
+
+
+    /// 让网页立刻回报一次进度（离开页面前兜底用）。
+    func flushProgress() {
+        evaluate("window.__fbReportProgress && window.__fbReportProgress()")
+    }
+
+    private func evaluate(_ script: String) {
+        webView?.evaluateJavaScript(script, completionHandler: nil)
+    }
+}
+
+// MARK: - 播放进度
+
+/// 本机记录「看到哪了」。
+///
+/// 只存 bvid → 秒数，不存任何账号或内容信息；上限几百条，超量直接重置，
+/// 这点数据不值得做一套 LRU。看完（距片尾 3 秒内）就删掉，下次从头播。
+enum PlaybackProgress {
+    private static let key = "playback.progress.v1"
+    private static let maxEntries = 300
+    /// 小于这个秒数不值得记，从头播反而更合理。
+    private static let minSeconds: Double = 5
+
+    static func position(for bvid: String) -> Double {
+        guard !bvid.isEmpty, let value = load()[bvid], value.isFinite, value >= minSeconds else {
+            return 0
+        }
+        return value
+    }
+
+    static func record(bvid: String, seconds: Double, duration: Double) {
+        guard !bvid.isEmpty, seconds.isFinite, seconds >= minSeconds else { return }
+        var map = load()
+
+        if duration > 0, seconds >= duration - 3 {
+            // 看完了：删掉记录，下次从头播。本来就没记录就不用写盘了。
+            guard map.removeValue(forKey: bvid) != nil else { return }
+        } else {
+            map[bvid] = seconds
+            if map.count > maxEntries {
+                map = [bvid: seconds]
+            }
+        }
+        UserDefaults.standard.set(map, forKey: key)
+    }
+
+    private static func load() -> [String: Double] {
+        guard let raw = UserDefaults.standard.dictionary(forKey: key) else { return [:] }
+        var map: [String: Double] = [:]
+        for (bvid, value) in raw {
+            if let seconds = value as? Double, seconds.isFinite {
+                map[bvid] = seconds
+            }
+        }
+        return map
+    }
 }
 
 /// 承载 WebView 的容器。全屏时 WebView 会被移走，所以尺寸靠 `layoutSubviews` 兜底，
@@ -369,12 +541,20 @@ enum PlayerOrientationGate {
 }
 
 extension BilibiliPlayerView {
-    final class Coordinator: NSObject {
+    final class Coordinator: NSObject, WKNavigationDelegate {
         let webView: WKWebView
 
         weak var host: PlayerHostView?
+        /// 宿主下发的控制通道（倍速 / 续播）。weak：控制器归 SwiftUI 持有。
+        weak var controller: PlayerController?
         private let bridge = BridgeHandler()
         private var loadedBVID: String?
+        /// 已经下发给网页的倍速。页面重新加载会清零，所以换 bvid 时要一起重置。
+        private var appliedRate: Double?
+        /// 续播位置。页面加载完成后补一次 seek，防止 `t=` 参数被播放器忽略。
+        private var startPosition: Double = 0
+        /// 续播只补一次：页面内部再跳转（换清晰度、广告位）时不该把用户拽回起点。
+        private var startApplied = false
         private var isFullscreen = false
         private var isLeavingFullscreen = false
         private var fullscreenController: FullscreenPlayerViewController?
@@ -398,6 +578,7 @@ extension BilibiliPlayerView {
             webView = WKWebView(frame: .zero, configuration: configuration)
             super.init()
 
+            webView.navigationDelegate = self
             bridge.owner = self
             contentController.add(bridge, name: BridgeHandler.messageName)
 
@@ -411,11 +592,24 @@ extension BilibiliPlayerView {
         }
 
         /// 只在 bvid 变化时重新请求，避免 SwiftUI 反复刷新导致播放中断。
-        func load(bvid: String) {
+        func load(bvid: String, startAt: Double = 0) {
             guard loadedBVID != bvid else { return }
-            guard let url = BilibiliPlayerView.playerURL(bvid: bvid) else { return }
+            guard let url = BilibiliPlayerView.playerURL(bvid: bvid, startAt: startAt) else { return }
             loadedBVID = bvid
+            appliedRate = nil
+            startPosition = startAt
+            startApplied = false
             webView.load(URLRequest(url: url))
+        }
+
+        /// 把宿主当前选中的倍速同步进网页。同一档位只下发一次，别跟着 SwiftUI 刷新反复 eval。
+        func applyRate(_ rate: Double?) {
+            guard let rate, appliedRate != rate else { return }
+            appliedRate = rate
+            webView.evaluateJavaScript(
+                "window.__fbSetRate && window.__fbSetRate(\(rate))",
+                completionHandler: nil
+            )
         }
 
         func attachWebView(into host: PlayerHostView) {
@@ -434,8 +628,27 @@ extension BilibiliPlayerView {
                     ?? (payload["active"] as? NSNumber)?.boolValue
                     ?? false
                 setFullscreen(active)
+            case "progress":
+                // 网页按 8 秒节流回传，这里只做落盘，不触发任何 UI 刷新。
+                guard let bvid = loadedBVID else { return }
+                let seconds = (payload["t"] as? NSNumber)?.doubleValue ?? 0
+                let duration = (payload["duration"] as? NSNumber)?.doubleValue ?? 0
+                PlaybackProgress.record(bvid: bvid, seconds: seconds, duration: duration)
             default:
                 break
+            }
+        }
+
+        /// 页面加载完成：之前在 about:blank 上下发的倍速 / seek 等于没生效，这里补一次。
+        func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
+            appliedRate = nil
+            if let controller {
+                applyRate(controller.rate)
+                // 只补一次 seek，之后由用户自己控制；脚本内部还会等 metadata 就绪。
+                if !startApplied, startPosition >= 5 {
+                    startApplied = true
+                    controller.seek(to: startPosition)
+                }
             }
         }
 

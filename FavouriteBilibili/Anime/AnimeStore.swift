@@ -57,6 +57,8 @@ final class AnimeStore: ObservableObject {
 
     private var didLoad = false
     private var suppressPersist = false
+    /// 本地文件读不出来时锁住写入，见 `loadIfNeeded()`。
+    private var writeBlocked = false
     /// 批量检测的停止标记，见 `cancelCheckAllLinks()`。
     private var checkShouldStop = false
 
@@ -77,6 +79,10 @@ final class AnimeStore: ObservableObject {
     // MARK: - 读取
 
     /// 首次进入追番页时读一次磁盘。做成 async 是为了能直接在 `.task` 里 `await`。
+    ///
+    /// 读失败**绝不能**带着空列表继续往下走：`items` 一空，用户随手改个开关或加一部番，
+    /// `persist()` 就会拿着空列表把原文件原子覆盖掉，整份追番库直接没了。
+    /// 所以这里先把原文件改名隔离，再锁住写入，等用户导入备份时解锁。
     func loadIfNeeded() async {
         guard !didLoad else { return }
         didLoad = true
@@ -88,7 +94,26 @@ final class AnimeStore: ObservableObject {
             let data = try Data(contentsOf: url)
             try apply(data)
         } catch {
-            storageError = "本地追番数据读取失败：\(error.localizedDescription)"
+            let backup = Self.quarantine(url)
+            writeBlocked = true
+            if let backup {
+                storageError = "本地追番数据读取失败，原文件已备份为「\(backup.lastPathComponent)」。可在管理页导入之前的备份恢复；在此之前不会写入新数据，避免把原文件覆盖掉。"
+            } else {
+                storageError = "本地追番数据读取失败（\(error.localizedDescription)），为避免覆盖已锁住写入。"
+            }
+        }
+    }
+
+    /// 把读不出来的文件改名留档，返回备份地址。改名失败时返回 nil（此时仍然锁写，不动原文件）。
+    private static func quarantine(_ url: URL) -> URL? {
+        let stamp = Int(Date().timeIntervalSince1970)
+        let target = url.deletingLastPathComponent()
+            .appendingPathComponent("anime-library.broken-\(stamp).json")
+        do {
+            try FileManager.default.moveItem(at: url, to: target)
+            return target
+        } catch {
+            return nil
         }
     }
 
@@ -104,7 +129,7 @@ final class AnimeStore: ObservableObject {
     // MARK: - 写入
 
     private func persist() {
-        guard didLoad, !suppressPersist else { return }
+        guard didLoad, !suppressPersist, !writeBlocked else { return }
 
         let library = AnimeLibrary(
             version: 1,
@@ -351,6 +376,8 @@ final class AnimeStore: ObservableObject {
         autoAdvance = library.autoAdvance
         showFinished = library.showFinished
         suppressPersist = false
+        // 导入成功说明当前内存状态是可信的，解除「读取失败锁写」。
+        writeBlocked = false
         persist()
         return library.items.count
     }

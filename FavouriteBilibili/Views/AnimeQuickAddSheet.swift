@@ -164,7 +164,7 @@ struct AnimeQuickAddSheet: View {
                     .labelsHidden()
             }
 
-            Stepper("当前集数：\(episode)", value: $episode, in: 0...5000)
+            Stepper("当前集数：\(episode)", value: $episode, in: 1...5000)
 
             Stepper(total == 0 ? "总集数：未知" : "总集数：\(total)", value: $total, in: 0...5000)
         } header: {

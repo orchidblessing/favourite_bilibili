@@ -56,6 +56,8 @@ struct VideoCardView: View {
 /// 额外带 NEW 角标与 UP 头像。
 struct FeedCardView: View {
     let video: FeedVideo
+    /// 打开过详情页（不一定看完）。和「已缓存」无关，只是提醒刷到哪了。
+    var isWatched: Bool = false
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
@@ -93,6 +95,18 @@ struct FeedCardView: View {
                 }
                 .padding(.horizontal, 6)
                 .padding(.bottom, 6)
+            }
+            .overlay(alignment: .topTrailing) {
+                if isWatched {
+                    Text("已看")
+                        .font(.system(size: 9, weight: .bold))
+                        .foregroundStyle(.white.opacity(0.95))
+                        .padding(.horizontal, 5)
+                        .padding(.vertical, 2)
+                        .background(Color.black.opacity(0.5), in: Capsule())
+                        .padding(6)
+                        .accessibilityHidden(true)
+                }
             }
 
             Text(video.title)

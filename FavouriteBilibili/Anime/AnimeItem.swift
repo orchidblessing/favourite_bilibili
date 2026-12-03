@@ -373,9 +373,14 @@ struct AnimeItem: Identifiable, Codable, Hashable {
     }
 
     /// 总集数未知（0）时永远不算完结。
+    ///
+    /// 判定用 `>=`：第 12 集是最后一集时，播完那一集（displayEpisode == 12 == total）
+    /// 就该算完结。之前写的是 `>`，等于要多等一整周才标完结；
+    /// 关掉自动推进时更糟 —— `displayEpisode` 永远等于 `ep`，而 `ep` 最多到 `total`，
+    /// `>` 永不成立，一部番永远完结不了。
     func isFinished(autoAdvance: Bool, now: Date = Date()) -> Bool {
         guard total > 0 else { return false }
-        return displayEpisode(autoAdvance: autoAdvance, now: now) > total
+        return displayEpisode(autoAdvance: autoAdvance, now: now) >= total
     }
 
     /// 集数是否由自动推进推出来的（用于卡片上的「自动」角标）。

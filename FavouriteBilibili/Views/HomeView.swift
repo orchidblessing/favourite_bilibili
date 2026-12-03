@@ -6,6 +6,8 @@ struct HomeView: View {
     @Binding var selectedTab: AppTab
 
     @EnvironmentObject private var auth: AuthStore
+    /// 「已看」标记来自本地缓存：点进去过的视频会在这里留一条记录。
+    @EnvironmentObject private var videoCache: VideoCache
     @Environment(\.scenePhase) private var scenePhase
     @StateObject private var model = FollowFeedViewModel()
 
@@ -353,7 +355,7 @@ struct HomeView: View {
         LazyVStack(spacing: 10) {
             ForEach(videos) { video in
                 NavigationLink(value: video.summary) {
-                    FeedCardView(video: video)
+                    FeedCardView(video: video, isWatched: videoCache.entries[video.bvid] != nil)
                 }
                 .buttonStyle(.plain)
                 .onAppear {
@@ -542,6 +544,9 @@ final class FollowFeedViewModel: ObservableObject {
     }
 
     func refresh() async {
+        // 不递增 generation：刷新是「在现有列表上插新内容」，不会让已加载的分页失效。
+        // 递增反而会把在途续页的结果丢掉 —— 而服务端已经把这 12 条标成「发过了」，
+        // 界面就再也拿不到它们，等于凭空少一截内容。
         let token = generation
         loadMoreError = nil
 
@@ -550,12 +555,23 @@ final class FollowFeedViewModel: ObservableObject {
             guard token == generation else { return }
 
             guard !page.videos.isEmpty else {
+                // 没有新内容：保持现有列表与分页状态，不要退回第一页。
                 if videos.isEmpty {
                     phase = .failed("这一轮没取到内容，稍后再试。")
+                } else {
+                    updatedAt = page.updatedAt ?? updatedAt
+                    hasMore = page.hasMore
+                    phase = .loaded
                 }
                 return
             }
-            apply(page, replacing: true)
+
+            if videos.isEmpty {
+                apply(page, replacing: true)
+            } else {
+                // 已加载的分页保留，新内容插在最前面。
+                apply(page, replacing: false, prepending: true)
+            }
             phase = .loaded
         } catch {
             SafeLog.error(error)
@@ -633,9 +649,13 @@ final class FollowFeedViewModel: ObservableObject {
         recomputeColumns()
     }
 
-    private func apply(_ page: FeedPage, replacing: Bool) {
+    private func apply(_ page: FeedPage, replacing: Bool, prepending: Bool = false) {
         if replacing {
             videos = page.videos
+        } else if prepending {
+            // 刷新的新内容插到最前面，已加载的分页原样保留。
+            let incoming = Set(page.videos.map { $0.bvid })
+            videos = page.videos + videos.filter { !incoming.contains($0.bvid) }
         } else {
             let existing = Set(videos.map { $0.bvid })
             let fresh = page.videos.filter { !existing.contains($0.bvid) }
@@ -643,7 +663,7 @@ final class FollowFeedViewModel: ObservableObject {
         }
 
         hasMore = page.hasMore
-        updatedAt = page.updatedAt
+        if let stamp = page.updatedAt { updatedAt = stamp }
         upCount = page.upCount
         recomputeColumns()
     }

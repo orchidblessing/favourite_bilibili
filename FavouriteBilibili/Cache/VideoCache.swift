@@ -1,5 +1,11 @@
 import Foundation
 
+/// 缓存文件的读写都走这条串行队列：主线程只管内存字典，别在读盘 / 编码上停顿。
+private let videoCacheIOQueue = DispatchQueue(
+    label: "app.favouritebilibili.video-cache",
+    qos: .utility
+)
+
 /// 一条「已落地」的视频记录：卡片信息 + 可选详情 + 来源标记。
 ///
 /// 注意边界：这里缓存的是**卡片信息、简介和封面**，不是视频文件。
@@ -46,7 +52,6 @@ final class VideoCache: ObservableObject {
     @Published private(set) var stats: CacheStats = .empty
 
     private var didLoad = false
-    private let ioQueue = DispatchQueue(label: "app.favouritebilibili.video-cache", qos: .utility)
 
     private init() {}
 
@@ -74,9 +79,9 @@ final class VideoCache: ObservableObject {
         guard !didLoad else { return }
         didLoad = true
 
-        let url = Self.fileURL
-        if let data = try? Data(contentsOf: url),
-           let file = try? JSONDecoder().decode(CacheFile.self, from: data) {
+        // 读盘 + 解码放到后台队列：上限 600 条、每条还带完整详情（含简介），
+        // 主线程解一遍会有可感知的停顿，而这一步正好在冷启动链路上。
+        if let file = await Self.readFile(Self.fileURL) {
             // 用逐条写入而不是 uniqueKeysWithValues：文件损坏出现重复 bvid 时不会崩。
             var map: [String: CachedVideo] = [:]
             for entry in file.entries {
@@ -86,6 +91,19 @@ final class VideoCache: ObservableObject {
         }
         recalculateCounts()
         await refreshStats()
+    }
+
+    nonisolated private static func readFile(_ url: URL) async -> CacheFile? {
+        await withCheckedContinuation { (continuation: CheckedContinuation<CacheFile?, Never>) in
+            videoCacheIOQueue.async {
+                guard let data = try? Data(contentsOf: url),
+                      let file = try? JSONDecoder().decode(CacheFile.self, from: data) else {
+                    continuation.resume(returning: nil)
+                    return
+                }
+                continuation.resume(returning: file)
+            }
+        }
     }
 
     func detail(for bvid: String) -> VideoDetail? {
@@ -337,7 +355,7 @@ final class VideoCache: ObservableObject {
 
     private func schedulePersist() {
         let snapshot = Array(entries.values)
-        ioQueue.async {
+        videoCacheIOQueue.async {
             guard let data = try? JSONEncoder().encode(CacheFile(version: 1, entries: snapshot)) else {
                 SafeLog.info("视频缓存编码失败，本次不落盘")
                 return

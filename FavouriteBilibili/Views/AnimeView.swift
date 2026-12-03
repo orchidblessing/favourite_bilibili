@@ -209,6 +209,10 @@ struct AnimeView: View {
     private var content: some View {
         ScrollView {
             LazyVStack(spacing: 9) {
+                if let error = store.storageError {
+                    storageWarning(error)
+                }
+
                 if store.items.isEmpty {
                     firstRunEmpty
                 } else {
@@ -225,6 +229,44 @@ struct AnimeView: View {
             .padding(.horizontal, 12)
             .padding(.bottom, 34)
         }
+    }
+
+    /// 本地数据读不出来 / 写不进去时的提示。数据安全相关的信息不能只藏在管理页里。
+    private func storageWarning(_ message: String) -> some View {
+        VStack(alignment: .leading, spacing: 8) {
+            HStack(spacing: 6) {
+                Image(systemName: "exclamationmark.triangle.fill")
+                    .font(.system(size: 11))
+                    .foregroundStyle(AnimeLinkState.blocked.tint)
+                Text("追番数据异常")
+                    .font(.system(size: 12, weight: .semibold))
+                Spacer(minLength: 0)
+            }
+
+            Text(message)
+                .font(.system(size: 11))
+                .foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
+
+            Button {
+                isManagePresented = true
+            } label: {
+                Text("去管理页导入备份")
+                    .font(.system(size: 11.5, weight: .semibold))
+                    .foregroundStyle(accent)
+            }
+            .buttonStyle(.plain)
+        }
+        .padding(10)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(
+            AnimeLinkState.blocked.tint.opacity(0.1),
+            in: RoundedRectangle(cornerRadius: 12, style: .continuous)
+        )
+        .overlay(
+            RoundedRectangle(cornerRadius: 12, style: .continuous)
+                .strokeBorder(AnimeLinkState.blocked.tint.opacity(0.35), lineWidth: 0.8)
+        )
     }
 
     private var dayItems: [AnimeItem] {

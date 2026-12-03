@@ -9,15 +9,32 @@ struct VideoDetailView: View {
     @EnvironmentObject private var animeStore: AnimeStore
     @EnvironmentObject private var videoCache: VideoCache
     @Environment(\.openURL) private var openURL
+    /// 用来向播放页下发倍速、接播放进度。
+    @StateObject private var player = PlayerController()
+    /// 上次看到的位置。进页面时定一次，之后不再跟着刷新变。
+    @State private var resumeAt: Double
+    /// 倍速跨视频记住（同一个人的习惯基本固定）。
+    @AppStorage("player.rate") private var playbackRate: Double = 1
+
     @State private var detail: VideoDetail?
     @State private var loadError: String?
     @State private var isQuickAddPresented = false
     @State private var toast: String?
+    @State private var related: [VideoSummary] = []
+    @State private var relatedTarget: VideoSummary?
+    /// 退出转场时 `relatedTarget` 会被清空，留一份用来撑住目标页，避免闪一下空视图。
+    @State private var lastRelatedTarget: VideoSummary?
+
+    init(video: VideoSummary, origin: CacheSource = .feed) {
+        self.video = video
+        self.origin = origin
+        _resumeAt = State(initialValue: PlaybackProgress.position(for: video.bvid))
+    }
 
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 0) {
-                BilibiliPlayerView(bvid: video.bvid)
+                BilibiliPlayerView(bvid: video.bvid, startAt: resumeAt, controller: player)
                     .aspectRatio(16.0 / 9.0, contentMode: .fit)
                     .background(Color.black)
 
@@ -51,6 +68,11 @@ struct VideoDetailView: View {
                             .foregroundStyle(.secondary)
                     }
 
+                    if !related.isEmpty {
+                        Divider()
+                        relatedSection
+                    }
+
                     Text("视频内容版权归哔哩哔哩及原作者所有。本应用仅用于个人学习研究，不提供下载与二次分发。")
                         .font(.caption2)
                         .foregroundStyle(.tertiary)
@@ -64,6 +86,8 @@ struct VideoDetailView: View {
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
             ToolbarItemGroup(placement: .navigationBarTrailing) {
+                speedMenu
+
                 Button {
                     isQuickAddPresented = true
                 } label: {
@@ -77,6 +101,14 @@ struct VideoDetailView: View {
                     Image(systemName: "arrow.up.forward.app")
                 }
                 .accessibilityLabel("在哔哩哔哩客户端中打开")
+            }
+        }
+        .navigationDestination(isPresented: Binding(
+            get: { relatedTarget != nil },
+            set: { if !$0 { relatedTarget = nil } }
+        )) {
+            if let target = relatedTarget ?? lastRelatedTarget {
+                VideoDetailView(video: target, origin: origin)
             }
         }
         .sheet(isPresented: $isQuickAddPresented) {
@@ -104,7 +136,77 @@ struct VideoDetailView: View {
         .task {
             await loadDetail()
         }
+        .task {
+            await loadRelated()
+        }
+        .onAppear {
+            // 进页面就把倍速同步给网页；页面加载完 Coordinator 还会补一次。
+            player.setRate(playbackRate)
+        }
+        .onDisappear {
+            // 网页每 8 秒自己报一次进度，这里再兜一次，别把最后几秒丢了。
+            player.flushProgress()
+        }
     }
+
+    // MARK: - 相关推荐
+
+    private var relatedSection: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            Text("相关推荐")
+                .font(.system(size: 13, weight: .semibold))
+                .foregroundStyle(.secondary)
+
+            ForEach(related) { item in
+                Button {
+                    lastRelatedTarget = item
+                    relatedTarget = item
+                } label: {
+                    RelatedVideoRow(summary: item)
+                }
+                .buttonStyle(.plain)
+            }
+        }
+    }
+
+    // MARK: - 倍速
+
+    private static let rateOptions: [Double] = [0.5, 0.75, 1, 1.25, 1.5, 2]
+
+    private var speedMenu: some View {
+        Menu {
+            ForEach(Self.rateOptions, id: \.self) { value in
+                Button {
+                    playbackRate = value
+                    player.setRate(value)
+                } label: {
+                    if abs(playbackRate - value) < 0.01 {
+                        Label(Self.rateLabel(value), systemImage: "checkmark")
+                    } else {
+                        Text(Self.rateLabel(value))
+                    }
+                }
+            }
+        } label: {
+            Text(Self.rateLabel(playbackRate))
+                .font(.system(size: 12, weight: .semibold))
+                .monospacedDigit()
+        }
+        .accessibilityLabel("播放速度")
+    }
+
+    private static func rateLabel(_ value: Double) -> String {
+        switch value {
+        case 0.5: return "0.5x"
+        case 0.75: return "0.75x"
+        case 1: return "1x"
+        case 1.25: return "1.25x"
+        case 1.5: return "1.5x"
+        case 2: return "2x"
+        default: return String(format: "%.2gx", value)
+        }
+    }
+
     /// 这条视频是不是已经作为主链接 / 备用链接存在追番列表里。
     private var isTracked: Bool {
         animeStore.items.contains { item in
@@ -198,6 +300,25 @@ struct VideoDetailView: View {
         }
     }
 
+    /// 相关推荐失败就静默留空 —— 详情页的主体信息更重要，不该为推荐位弹错误。
+    @MainActor
+    private func loadRelated() async {
+        do {
+            let list = try await APIClient.shared.fetch(.relatedVideos(bvid: video.bvid), as: [RelatedVideo].self)
+            var seen: Set<String> = [video.bvid]
+            var picked: [VideoSummary] = []
+            for item in list {
+                guard let summary = item.summary, !summary.bvid.isEmpty else { continue }
+                guard seen.insert(summary.bvid).inserted else { continue }
+                picked.append(summary)
+                if picked.count >= 8 { break }
+            }
+            related = picked
+        } catch {
+            SafeLog.error(error)
+        }
+    }
+
     private func openInBilibiliApp() {
         guard let appURL = URL(string: "bilibili://video/\(video.bvid)") else { return }
         let webURL = URL(string: "https://www.bilibili.com/video/\(video.bvid)")
@@ -206,6 +327,42 @@ struct VideoDetailView: View {
             guard !accepted, let webURL else { return }
             _ = openURL(webURL)
         }
+    }
+}
+
+/// 相关推荐的一行：左封面右文案，和搜索结果的排布一致，滚动时不会有跳变。
+private struct RelatedVideoRow: View {
+    let summary: VideoSummary
+
+    var body: some View {
+        HStack(alignment: .top, spacing: 10) {
+            RemoteImage(url: summary.coverURL, aspectRatio: 16.0 / 9.0, cornerRadius: 8, maxPixel: 400)
+                .frame(width: 124)
+
+            VStack(alignment: .leading, spacing: 6) {
+                Text(summary.title)
+                    .font(.system(size: 12.5))
+                    .foregroundStyle(.primary)
+                    .lineLimit(2)
+                    .multilineTextAlignment(.leading)
+
+                Spacer(minLength: 0)
+
+                HStack(spacing: 6) {
+                    Text(summary.ownerName)
+                        .lineLimit(1)
+                    Spacer(minLength: 6)
+                    if let views = summary.viewCount {
+                        Text("\(views.playCountText) 播放")
+                            .monospacedDigit()
+                    }
+                }
+                .font(.system(size: 10.5))
+                .foregroundStyle(.secondary)
+            }
+            .frame(maxWidth: .infinity, minHeight: 70, alignment: .topLeading)
+        }
+        .contentShape(Rectangle())
     }
 }
 

@@ -30,9 +30,31 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  # preflight 是纯 shell + awk，跟 Apple 工具链一点关系都没有，所以单独跑在 Linux 上：
+  #   1) ubuntu 机器不缺，几秒就能起来，推送后立刻能看到自查结果；
+  #   2) 不占 macOS 队列——托管 macOS arm64 池经常排不上机器（job 等 15 分钟被作废），
+  #      把自查绑在 macOS 上就等于「机器排不上 → 连括号配平都查不了」。
+  static-preflight:
+    name: Static preflight
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      # 拦住「括号不平 / 实例里裸用 static 成员 / 新 swift 没登记进 pbxproj」这类笔误，
+      # 免得为一行手误白等一轮 xcodebuild。
+      - name: Run preflight
+        run: bash scripts/preflight.sh
+
   build-unsigned-ipa:
     name: Build unsigned IPA
-    runs-on: macos-15
+    needs: static-preflight
+    # 用 x64 池：macos-15 是 arm64，正好是近期频繁排不上机器的那一批。
+    # 产物不受影响——-sdk iphoneos 编出来的仍是设备用的 arm64，跟编译机架构无关。
+    # 注意 GitHub 计划 2027-08 停掉 x64 macOS，届时改回 macos-15 / macos-26。
+    runs-on: macos-15-intel
     timeout-minutes: 30
 
     env:
@@ -85,11 +107,9 @@ jobs:
               ;;
           esac
 
-      # 本机没有编译器，preflight 是推送前的启发式自查。放到 CI 里再跑一遍：
-      # 拦住「括号不平 / 实例里裸用 static 成员 / 新 swift 没登记进 pbxproj」这类笔误，
-      # 免得为一行手误白等一轮 xcodebuild。纯 shell + awk，几秒跑完。
-      - name: Static preflight
-        run: bash scripts/preflight.sh
+      # 自查已挪到上面的 static-preflight（Linux）。这里不再重复跑：
+      # preflight.sh 已固定 LC_ALL=C，按字节扫描，与平台 locale 无关，没必要在两处都跑一遍。
+      # 构建失败时看 static-preflight 的日志就知道是不是代码笔误。
 
       - name: Build (Release, unsigned)
         run: |

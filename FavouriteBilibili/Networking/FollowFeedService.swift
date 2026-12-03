@@ -44,7 +44,14 @@ actor FollowFeedService {
     /// 冷启动首屏要等 4~6 秒才出内容。改成 2 路并发后首屏大约减半，
     /// 而 `RequestPacer` 会保证「任意两次请求的发起时间仍相隔 ≥400ms」，总速率没变，风控风险不变。
     private let upsConcurrency = 2
-    private let videosPerUp = 8
+    /// 每位 UP 取多少条投稿。
+    ///
+    /// 这个数和 `upsPerRun` 共同决定「一批补多少」：6 × 12 = 72 条 ≈ 6 页。
+    /// 用法上真正的常态是**上滑翻页**（大多直接切池子里已有的），下拉刷新只是偶尔一次 ——
+    /// 所以优化点不在「刷新少打几个」，而在「同一批请求换更多内容」：
+    /// ps 从 8 提到 12，请求数不变，补池频率降 1/3，长期总请求反而更少。
+    /// 代价是每位 UP 的投稿会往历史多翻 4 条（B 站网页端自己用 30，12 完全在正常范围）。
+    private let videosPerUp = 12
     private let mixinTTL: TimeInterval = 6 * 3600
     /// 缓存下限（位 UP）。真实上限见 `maxCachedUps`。
     private let minCachedUps = 90
@@ -162,8 +169,11 @@ actor FollowFeedService {
 
         var page = slice(from: &session, limit: Self.pageSize)
 
+        // 提前两页开始补：补一批要 6 个请求、按 400ms 排队算差不多 2.4 秒，
+        // 等只剩最后一页才动手，滑得快的人会撞上空白。多留一页缓冲只是把同一批请求提前发，
+        // 数量不变，踩到底的概率小很多。
         let remaining = remainingCount(in: session)
-        if page.count < Self.pageSize || remaining < Self.pageSize {
+        if page.count < Self.pageSize || remaining < Self.pageSize * 2 {
             let result = await fetchBatch(members: members)
             if result.fetched > 0 {
                 session.pool = buildPool(members: members)

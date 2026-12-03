@@ -22,6 +22,15 @@
 
 set -uo pipefail
 
+# 固定成 C locale（按字节处理），不要删：
+#   macOS 自带的 awk（one-true-awk）在 UTF-8 locale 下会把每条记录转成宽字符，
+#   substr / length 一旦切到某个多字节序列（中文注释、中文提示语）的中间，
+#   它就 FATAL「towc: multibyte conversion failure」，于是 preflight 在 CI 上
+#   因为解释器自身的问题报失败——和 Swift 代码毫无关系。
+#   本脚本只关心 ASCII 结构字符（{ } ( ) " # /），按字节扫描与按字符扫描等价，
+#   固定 locale 之后 macOS / Linux / Windows Git Bash 三处行为完全一致。
+export LC_ALL=C LANG=C
+
 ROOT=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
 PBX="$ROOT/FavouriteBilibili.xcodeproj/project.pbxproj"
 
@@ -75,11 +84,21 @@ fi
 # 不用临时文件，也不用 -v 传路径（Windows 路径里的反斜杠会被 awk 当转义）。
 awk -f "$ROOT/scripts/preflight.awk" "${FILES[@]}"
 rc=$?
-if [ $rc -ne 0 ]; then status=1; fi
+# 区分「查出问题」（awk 退出 1）和「awk 自己崩了」（退出 >1）：
+# 后者多半是解释器/locale 的问题，报错里会带 awk: 前缀，别当成代码问题去改 Swift。
+if [ $rc -eq 1 ]; then
+  status=1
+elif [ $rc -gt 1 ]; then
+  echo "preflight: awk 解释器自身报错（退出码 $rc），以上面 'awk:' 开头的行才是原因。" >&2
+  awk_crashed=1
+  status=1
+fi
 
 echo
 if [ $status -eq 0 ]; then
   echo "可以推送（启发式检查仍不能替代编译；重命名类型、跨文件 extension 时建议人眼再扫一遍）。"
+elif [ "${awk_crashed:-0}" = "1" ]; then
+  echo "preflight 没能跑完：awk 解释器自身出错，不是 Swift 代码的问题（详见上方 awk: 行）。" >&2
 else
   echo "preflight 未通过，修完再推，别白扔一次 Actions 构建。" >&2
 fi

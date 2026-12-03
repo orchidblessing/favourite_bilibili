@@ -13,10 +13,11 @@ import WebKit
 ///    还原成原生客户端的语义：单击切控件显隐、双击切播放状态。
 /// 2. WebView 拿不到横向滑动手势（滚动被关、事件被播放器接管），无法左右滑动切进度。
 ///    注入脚本在画面中部左右两侧各浮一个「−10s / +10s」圆钮，不挤占底部控件栏，
-///    直接调播放器的 seek 补齐。
+///    直接调播放器的 seek 补齐；显隐跟随播放器的 `ctrlHide`，点一下才出现、闲置后一起淡出。
 /// 3. 全屏只是把播放器容器 `position: fixed` 撑满 iframe，跨不出宿主边界，在 WebView 里
 ///    等价于没有反应。注入脚本轮询 `player.isFullScreen()`，状态一变就通知原生把 WebView
-///    移进横屏全屏容器，退出时再移回来。
+///    移进横屏全屏容器，退出时再移回来。WebView 换了尺寸后播放页仍会按旧尺寸摆放，
+///    所以原生还会给 `<html>` 打上 `fb-native-full`，由注入的样式把容器链钉成视口大小。
 /// 4. 播放器没有倍速、也不记进度。这两件事由脚本补：倍速直接改 `video.playbackRate`
 ///    并在轮询里兜底重设（换源会把它重置回 1），进度按 8 秒一次回传给原生落盘。
 struct BilibiliPlayerView: UIViewRepresentable {
@@ -111,6 +112,21 @@ struct BilibiliPlayerView: UIViewRepresentable {
         var store = instance.store;
         if (!store || typeof store.emit !== 'function') { return; }
         try { store.emit(controlVisible() ? 'ctrl_hide' : 'ctrl_show'); } catch (error) {}
+        syncSeekVisibility();
+        window.setTimeout(syncSeekVisibility, 220);
+      }
+
+      // 前进/后退钮不能常驻：跟着底部控件栏一起显隐，点一下才出现，闲置后一起淡出。
+      // 显隐状态不自己维护，直接读播放器的 ctrlHide——它是唯一真相，
+      // 用户在控件栏上点播放/拖动进度导致控件亮起时，按钮也会跟着回来。
+      function syncSeekVisibility() {
+        var list = document.querySelectorAll('.fb-seek-overlay');
+        if (!list.length) { return; }
+        var visible = controlVisible();
+        for (var index = 0; index < list.length; index += 1) {
+          if (visible) { list[index].classList.remove('fb-seek-hidden'); }
+          else { list[index].classList.add('fb-seek-hidden'); }
+        }
       }
 
       function togglePlayback() {
@@ -125,6 +141,9 @@ struct BilibiliPlayerView: UIViewRepresentable {
         if (!paused) {
           try { instance.store.emit('ctrl_show'); } catch (error) {}
         }
+        // 播放器在暂停/播放时会自己亮一次控件，按钮跟着走。
+        syncSeekVisibility();
+        window.setTimeout(syncSeekVisibility, 220);
       }
 
       // MARK: - 前进 / 后退 10 秒
@@ -159,8 +178,15 @@ struct BilibiliPlayerView: UIViewRepresentable {
           '-webkit-user-select:none;user-select:none;transition:opacity .18s ease,background .18s ease}',
           '.fb-seek-overlay svg{display:block;width:26px;height:26px}',
           '.fb-seek-overlay:active{opacity:1;background:rgba(0,0,0,.62)}',
+          // 跟随底部控件栏一起显隐：隐藏时连触摸都不接，免得点空了还意外 seek。
+          '.fb-seek-overlay.fb-seek-hidden{opacity:0;pointer-events:none}',
           '.fb-seek-rewind{left:12px}',
-          '.fb-seek-forward{right:12px}'
+          '.fb-seek-forward{right:12px}',
+          // 原生全屏时整页重新钉成视口大小，按钮相对位置也要跟着改成视口定位，
+          // 否则它仍然按「旧容器」的左右边缘摆放，会跟着画面缩到屏幕中间去。
+          'html.fb-native-full .fb-seek-overlay{position:fixed;top:50%;z-index:2147483000}',
+          'html.fb-native-full .fb-seek-rewind{left:18px}',
+          'html.fb-native-full .fb-seek-forward{right:18px}'
         ].join('');
         var parent = document.head || document.documentElement;
         if (parent) { parent.appendChild(style); }
@@ -243,14 +269,33 @@ struct BilibiliPlayerView: UIViewRepresentable {
         return button;
       }
 
-      function ensureSeekButtons() {
-        if (document.querySelector('.fb-seek-overlay')) { return; }
-
+      // 播放器进入 / 退出全屏会重建控件容器，旧的一对按钮留在已脱离或被遮住的旧节点上。
+      // 所以判重不能只看「页面上有没有 .fb-seek-overlay」，必须是「挂在当前舞台里的那一对」，
+      // 否则会一直认为按钮已经存在，再也不往新容器挂 —— 全屏后按钮凭空消失就是这么来的。
+      function seekStage() {
         // 挂在播放器容器的定位层上：gsl 皮肤是 .gsl-wrap，bpx 皮肤是 .bpx-player-container。
         var stage = document.querySelector('.gsl-wrap');
         if (!stage) { stage = document.querySelector('.bpx-player-container'); }
         if (!stage) { stage = document.querySelector('.bpx-player-video-area'); }
+        return stage;
+      }
+
+      function ensureSeekButtons(force) {
+        var stage = seekStage();
         if (!stage) { return; }
+
+        var existing = document.querySelectorAll('.fb-seek-overlay');
+        var mounted = 0;
+        var index;
+        for (index = 0; index < existing.length; index += 1) {
+          if (existing[index].parentNode === stage) { mounted += 1; }
+        }
+        if (!force && mounted === 2 && existing.length === 2) { return; }
+
+        // 残留的那一对（不管是脱了树还是挂错容器）一并清掉，避免越积越多。
+        for (index = existing.length - 1; index >= 0; index -= 1) {
+          if (existing[index].parentNode) { existing[index].parentNode.removeChild(existing[index]); }
+        }
 
         injectSeekStyle();
         stage.appendChild(makeSeekButton(false));
@@ -295,6 +340,72 @@ struct BilibiliPlayerView: UIViewRepresentable {
         try { window.dispatchEvent(new Event('resize')); } catch (error) {}
         window.setTimeout(function () { nudging = false; }, 120);
       }
+
+      // MARK: - 原生全屏的布局兜底
+
+      // 原生把 WebView 挪进横屏全屏容器后，播放页自己的宽屏样式仍按「挪之前」的尺寸摆着：
+      // 画面缩成屏幕中间一小块、控件栏贴着旧容器走。只 dispatch 一次 resize 救不回来，
+      // 因为播放器的画面尺寸是 JS 算好写进 style 的，不跟 vw / vh 联动。
+      // 所以改成由原生显式通知「现在处于原生全屏」，用独立 class 把整条容器链钉成视口大小；
+      // 退出时只摘 class，小窗布局完全不受影响。
+      var nativeFull = false;
+
+      function injectFullscreenFix() {
+        if (document.getElementById('__fbFullFix')) { return; }
+        var style = document.createElement('style');
+        style.id = '__fbFullFix';
+        style.textContent = [
+          // 整页铺满、去滚动条、底色纯黑（letterbox 交给 object-fit:contain）
+          'html.fb-native-full,html.fb-native-full body{margin:0!important;padding:0!important;',
+          'width:100%!important;height:100%!important;overflow:hidden!important;background:#000!important}',
+          // 最外层容器钉成视口：覆盖播放器写死的宽高、位移与缩放
+          'html.fb-native-full .gsl-wrap,html.fb-native-full .gsl-container,',
+          'html.fb-native-full .bpx-player-container,html.fb-native-full #bilibili-player,',
+          'html.fb-native-full #bilibiliPlayer{position:fixed!important;top:0!important;left:0!important;',
+          'width:100vw!important;height:100vh!important;max-width:none!important;max-height:none!important;',
+          'margin:0!important;transform:none!important;z-index:1!important}',
+          // 画面层跟着铺满，否则它继续按旧尺寸裁剪 video
+          'html.fb-native-full .gsl-area,html.fb-native-full .bpx-player-video-area,',
+          'html.fb-native-full .bpx-player-video-wrap{position:absolute!important;top:0!important;left:0!important;',
+          'width:100%!important;height:100%!important;max-width:none!important;max-height:none!important;',
+          'transform:none!important}',
+          // 视频按视口等比缩放：contain 不拉伸，留黑边与片源比例一致
+          'html.fb-native-full video{position:absolute!important;top:0!important;left:0!important;',
+          'width:100vw!important;height:100vh!important;max-width:none!important;max-height:none!important;',
+          'object-fit:contain!important}'
+        ].join('');
+        var parent = document.head || document.documentElement;
+        if (parent) { parent.appendChild(style); }
+      }
+
+      function applyNativeFullscreen() {
+        var root = document.documentElement;
+        if (!root || !root.classList) { return; }
+        if (nativeFull) {
+          injectFullscreenFix();
+          root.classList.add('fb-native-full');
+        } else {
+          root.classList.remove('fb-native-full');
+        }
+        // 播放器有一部分尺寸是监听 resize 后再写进 style 的，顺带催一次。
+        try { window.dispatchEvent(new Event('resize')); } catch (error) {}
+      }
+
+      // 原生在 present / dismiss 时显式调用。WebView 尺寸变化晚于这次调用（转场动画、旋转），
+      // 所以按几个时间点重复应用；class 与样式都是幂等的，重复执行没有副作用。
+      window.__fbNativeFullscreen = function (active) {
+        nativeFull = !!active;
+        var delays = [0, 120, 400, 900];
+        for (var index = 0; index < delays.length; index += 1) {
+          (function (delay) {
+            window.setTimeout(function () {
+              applyNativeFullscreen();
+              ensureSeekButtons(true);
+              syncSeekVisibility();
+            }, delay);
+          })(delays[index]);
+        }
+      };
 
       // MARK: - 倍速 / 续播 / 进度
 
@@ -396,6 +507,9 @@ struct BilibiliPlayerView: UIViewRepresentable {
       window.setInterval(function () {
         // 播放器换源 / 切全屏会重建控件栏，按钮跟着丢，这里顺手补回来。
         ensureSeekButtons();
+        // 刚补上的按钮默认是可见的，立刻按控件栏当前状态摆正，避免闪一下。
+        // 播放器自己 3 秒闲置后自动隐藏控件，也靠这一行跟上。
+        syncSeekVisibility();
         // 倍速可能被播放器重置，续播要等 metadata，进度按节流上报。
         applyRate();
         applyStart();
@@ -407,6 +521,11 @@ struct BilibiliPlayerView: UIViewRepresentable {
         if (active === lastFullscreen) { return; }
         lastFullscreen = active;
         post({ type: 'fullscreen', active: active });
+        // 兜底：万一原生的显式通知没打过来（present 被打断、宿主没上屏），
+        // 这里按网页自己的全屏状态再切一次，保证布局 class 与真实状态一致。
+        nativeFull = active;
+        applyNativeFullscreen();
+        ensureSeekButtons(true);
         if (active) {
           // WebView 尺寸变化会晚于这次上报，稍后催两次重排，让宽屏容器按新尺寸重新计算。
           window.setTimeout(nudgeLayout, 320);
@@ -688,7 +807,24 @@ extension BilibiliPlayerView {
 
             // 已经 present 了别的页面时，从最上层继续 present，避免 "whose view is not in the window hierarchy"。
             let presenter = root.presentedViewController ?? root
-            presenter.present(controller, animated: true)
+            // 先喊一次：转场动画期间网页就已经拿到新尺寸了，早一点钉住能少一帧错位。
+            // present 完成后再补一次，覆盖「动画结束才真正布局」的情况。
+            syncNativeFullscreen(true)
+            presenter.present(controller, animated: true) { [weak self] in
+                self?.syncNativeFullscreen(true)
+            }
+        }
+
+        /// 把「原生是否处于全屏」同步给注入脚本。
+        ///
+        /// 脚本据此给 `<html>` 加 / 摘 `fb-native-full`：这个 class 负责把播放器的整条容器链
+        /// 钉成视口大小。不这么做的话，WebView 虽然被挪进了横屏容器，播放页内部仍按挪之前的
+        /// 尺寸摆放，表现为「画面缩在屏幕中间、控件栏位置错乱」。
+        private func syncNativeFullscreen(_ active: Bool) {
+            webView.evaluateJavaScript(
+                "window.__fbNativeFullscreen && window.__fbNativeFullscreen(\(active))",
+                completionHandler: nil
+            )
         }
 
         private func leaveFullscreen() {
@@ -720,6 +856,8 @@ extension BilibiliPlayerView {
             fullscreenController = nil
             PlayerOrientationGate.isFullscreenActive = false
 
+            // 先摘掉全屏布局 class，再挂回小窗，否则回到竖屏卡片时容器还是整屏。
+            syncNativeFullscreen(false)
             host?.attach(webView)
 
             if let scene = host?.window?.windowScene {

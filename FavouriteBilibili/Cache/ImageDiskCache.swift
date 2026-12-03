@@ -57,7 +57,12 @@ actor ImageDiskCache {
         if let file = fileURL(for: url) {
             // JPEG 不支持透明，封面也不需要；转 JPEG 省空间。
             if let jpeg = image.jpegData(compressionQuality: 0.82) {
-                try? jpeg.write(to: file, options: .atomic)
+                do {
+                    try jpeg.write(to: file, options: .atomic)
+                } catch {
+                    // 落盘失败不影响这次显示，下次还会重新下；只留一条类型日志，别静默。
+                    SafeLog.info("封面落盘失败：\(type(of: error))")
+                }
             }
         }
         storeCount += 1

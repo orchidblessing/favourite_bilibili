@@ -124,6 +124,7 @@ struct HomeView: View {
                         .background(Theme.fill, in: Circle())
                 }
                 .buttonStyle(.plain)
+                .accessibilityLabel("刷新关注流")
 
                 Button {
                     isShowingGroupOrder = true
@@ -135,6 +136,7 @@ struct HomeView: View {
                         .background(Theme.fill, in: Circle())
                 }
                 .buttonStyle(.plain)
+                .accessibilityLabel("管理分组排序")
             }
         }
         .padding(.horizontal, 16)

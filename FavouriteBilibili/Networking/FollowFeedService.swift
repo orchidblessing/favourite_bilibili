@@ -10,6 +10,13 @@ struct FeedPage {
     let updatedAt: Date
 }
 
+/// 一页搜索结果。`hasMore` 由接口返回的 `numPages` 推导，界面据此决定要不要继续翻。
+struct SearchResultPage {
+    let videos: [VideoSummary]
+    let page: Int
+    let hasMore: Bool
+}
+
 /// 关注流数据服务。
 ///
 /// 链路：`nav` 校验 → 关注分组 / 成员 → 逐个 UP 拉最新投稿（WBI 签名）→ 汇成缓存池 → 按页切给界面。
@@ -29,6 +36,10 @@ actor FollowFeedService {
     private let perUpTTL: TimeInterval = 12 * 3600
     private let forcedRefreshGrace: TimeInterval = 5 * 60
     private let upsPerRun = 6
+    /// 同时最多几位 UP 在飞。首发实现是严格串行：6 位 × (400ms 节流 + 一次往返)，
+    /// 冷启动首屏要等 4~6 秒才出内容。改成 2 路并发后首屏大约减半，
+    /// 而 `throttle()` 会保证「任意两次请求的发起时间仍相隔 ≥400ms」，总速率没变，风控风险不变。
+    private let upsConcurrency = 2
     private let videosPerUp = 8
     private let minRequestInterval: TimeInterval = 0.4
     private let mixinTTL: TimeInterval = 6 * 3600
@@ -42,6 +53,12 @@ actor FollowFeedService {
     // MARK: - 状态
 
     private var lastRequestAt = Date.distantPast
+    /// 复用同一个 decoder：`get` 在首屏链路上会被连着调用好几次，没必要每次新建。
+    private let decoder: JSONDecoder = {
+        let decoder = JSONDecoder()
+        decoder.keyDecodingStrategy = .convertFromSnakeCase
+        return decoder
+    }()
     private var mixin: String?
     private var mixinFetchedAt = Date.distantPast
     private var cache = FeedCache(mid: 0, ups: [:])
@@ -170,16 +187,19 @@ actor FollowFeedService {
         sessions.removeAll()
         membersCache.removeAll()
         if let file = cacheFileURL {
-            try? FileManager.default.removeItem(at: file)
+            // 放到同一条队列上删：否则一个还在排队的写入会在删除之后把文件又写回来。
+            Self.cacheIOQueue.async {
+                try? FileManager.default.removeItem(at: file)
+            }
         }
         return count
     }
 
     /// 当前缓存了多少位 UP（缓存管理页展示用）。
     /// 还没走过任何请求时顺手把磁盘缓存读进来，避免显示成 0。
-    func cachedUpCount() -> Int {
+    func cachedUpCount() async -> Int {
         if cache.ups.isEmpty, let mid = CredentialStore.shared.activeMid {
-            prepareCache(for: mid)
+            await prepareCache(for: mid)
         }
         return cache.ups.count
     }
@@ -212,6 +232,13 @@ actor FollowFeedService {
         var exhausted: Bool = false
         /// 轮换补 UP 的起点，避免每次都从名单头部那几位开始。
         var lastUpIndex: Int = 0
+    }
+
+    /// 单个 UP 的抓取结果，带错误一起穿过 `TaskGroup`（子任务里不好直接抛给外层）。
+    private struct UpFetchResult: @unchecked Sendable {
+        let up: FeedUp
+        let videos: [FeedVideo]?
+        let error: Error?
     }
 
     // MARK: - 池子与切片
@@ -311,29 +338,54 @@ actor FollowFeedService {
             return a < b
         }
 
-        let ordered = rotate(stale, by: startIndex)
+        let targets = Array(rotate(stale, by: startIndex).prefix(upsPerRun))
         var fetched = 0
-        for up in ordered.prefix(upsPerRun) {
-            do {
-                let list = try await videos(of: up)
-                let previous = cache.ups[String(up.mid)]
-                cache.ups[String(up.mid)] = CachedUp(
-                    name: up.name.isEmpty ? (previous?.name ?? "UP \(up.mid)") : up.name,
-                    face: up.face ?? previous?.face,
-                    at: Date(),
-                    videos: list
-                )
-                fetched += 1
-            } catch {
+        var cursor = 0
+        var stopped = false
+
+        // 分批发：每批 `upsConcurrency` 位同时飞，批内做完再开下一批。
+        // 不一次性把 6 个都放出去，是为了被风控时能立刻停手。
+        while cursor < targets.count, !stopped {
+            let end = min(cursor + upsConcurrency, targets.count)
+            let chunk = Array(targets[cursor..<end])
+
+            let results = await withTaskGroup(of: UpFetchResult.self, returning: [UpFetchResult].self) { group in
+                for up in chunk {
+                    group.addTask { await self.fetchOutcome(for: up) }
+                }
+                var collected: [UpFetchResult] = []
+                for await result in group {
+                    collected.append(result)
+                }
+                return collected
+            }
+
+            for result in results {
+                if let list = result.videos {
+                    let previous = cache.ups[String(result.up.mid)]
+                    cache.ups[String(result.up.mid)] = CachedUp(
+                        name: result.up.name.isEmpty ? (previous?.name ?? "UP \(result.up.mid)") : result.up.name,
+                        face: result.up.face ?? previous?.face,
+                        at: Date(),
+                        videos: list
+                    )
+                    fetched += 1
+                    continue
+                }
+
+                guard let error = result.error else { continue }
                 SafeLog.error(error)
                 // 被风控就停手：继续打只会让账号更危险；历史缓存不清。
-                if isRiskControl(error) { break }
-                // 断网 / 超时：这一轮别再把剩下 5 位也等到超时。
-                if isNetworkError(error) {
+                if isRiskControl(error) {
+                    stopped = true
+                } else if isNetworkError(error) {
+                    // 断网 / 超时：这一轮别再把剩下的 UP 也等到超时。
                     networkUnavailable = true
-                    break
+                    stopped = true
                 }
             }
+
+            cursor = end
         }
 
         trimCache()
@@ -342,6 +394,16 @@ actor FollowFeedService {
         // 本次之后还剩多少待补的人（失败的那几位仍算待补）。
         let stillStale = max(stale.count - upsPerRun, 0)
         return (fetched, stillStale == 0, startIndex + fetched)
+    }
+
+    /// 拉单个 UP 的投稿，把结果和错误都带回来，方便放进 `TaskGroup`。
+    private func fetchOutcome(for up: FeedUp) async -> UpFetchResult {
+        do {
+            let list = try await videos(of: up)
+            return UpFetchResult(up: up, videos: list, error: nil)
+        } catch {
+            return UpFetchResult(up: up, videos: nil, error: error)
+        }
     }
 
     private func rotate(_ list: [FeedUp], by offset: Int) -> [FeedUp] {
@@ -376,7 +438,7 @@ actor FollowFeedService {
             membersCache = [:]
             sessions = [:]
         }
-        prepareCache(for: mid)
+        await prepareCache(for: mid)
 
         do {
             let nav = try await navRequest()
@@ -515,9 +577,9 @@ actor FollowFeedService {
     /// 为什么放在这里而不是 `APIClient`：
     /// `/x/web-interface/search/type` 从 2023 年起**必须带 WBI 签名**（`wts` + `w_rid`），
     /// 未签名的请求会被风控直接返回 **HTTP 412**。所以搜索必须复用与 space 投稿同一套 mixinKey。
-    func searchVideos(keyword: String, page: Int = 1) async throws -> [VideoSummary] {
+    func searchVideos(keyword: String, page: Int = 1) async throws -> SearchResultPage {
         let trimmed = keyword.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmed.isEmpty else { return [] }
+        guard !trimmed.isEmpty else { return SearchResultPage(videos: [], page: page, hasMore: false) }
 
         let key = try await ensureMixin()
         let base: [String: String] = [
@@ -527,26 +589,31 @@ actor FollowFeedService {
             "page_size": String(searchPageSize)
         ]
 
-        var items = try await searchPage(params: base, mixin: key)
-        if items == nil {
+        var payload = try await searchPage(params: base, mixin: key)
+        if payload == nil {
             // 被风控拦了一次：补上 dm 指纹参数再试一次。
-            items = try await searchPage(params: base.merging(Self.dmParams) { _, new in new }, mixin: key)
+            payload = try await searchPage(params: base.merging(Self.dmParams) { _, new in new }, mixin: key)
         }
 
-        guard let items else { throw FeedError.blocked }
-        return items.compactMap { $0.summary }
+        guard let payload else { throw FeedError.blocked }
+        let items = payload.result ?? []
+        let videos = items.compactMap { $0.summary }
+
+        // 优先用接口给的总页数；拿不到时退化成「这一页装满了就还有下一页」。
+        let totalPages = payload.numPages ?? 0
+        let hasMore = totalPages > 0 ? page < totalPages : items.count >= searchPageSize
+        return SearchResultPage(videos: videos, page: page, hasMore: hasMore)
     }
 
     /// 带签名请求搜索；失败返回 nil，交给外层决定是否补 dm 参数重试。
-    private func searchPage(params: [String: String], mixin: String) async throws -> [SearchVideoItem]? {
+    private func searchPage(params: [String: String], mixin: String) async throws -> SearchPayload? {
         let query = WBI.signedQuery(params, mixin: mixin)
         guard let target = URL(string: BilibiliEndpoint.apiHost + "/x/web-interface/search/type?" + query) else {
             throw APIError.invalidURL
         }
 
         do {
-            let payload: SearchPayload = try await get(target, as: SearchPayload.self)
-            return payload.result ?? []
+            return try await get(target, as: SearchPayload.self)
         } catch {
             if isRiskControl(error) { return nil }
             throw error
@@ -591,8 +658,6 @@ actor FollowFeedService {
     private func get<T: Decodable>(_ url: URL, as type: T.Type) async throws -> T {
         let data = try await send(url)
 
-        let decoder = JSONDecoder()
-        decoder.keyDecodingStrategy = .convertFromSnakeCase
         guard let envelope = try? decoder.decode(BiliEnvelope<T>.self, from: data) else {
             throw APIError.decodingFailed
         }
@@ -623,13 +688,22 @@ actor FollowFeedService {
         return result.0
     }
 
+    /// 请求节流：先「占位」再睡。
+    ///
+    /// 旧写法是「算间隔 → 睡 → 醒来才更新 lastRequestAt」。这在串行调用下没问题，
+    /// 但 actor 是可重入的：两个并发请求会同时算出同一个间隔、同时睡、同时醒来发出去，
+    /// 等于没有节流。现在改成先把「下一个可用时刻」推进 400ms 占住这一档，
+    /// 后到的调用自然拿到更晚的时间点，实现「任意两次请求间隔 ≥400ms」。
     private func throttle() async {
-        let elapsed = Date().timeIntervalSince(lastRequestAt)
-        if elapsed < minRequestInterval {
-            let wait = UInt64((minRequestInterval - elapsed) * 1_000_000_000)
-            try? await Task.sleep(nanoseconds: wait)
+        let now = Date()
+        let earliest = lastRequestAt.addingTimeInterval(minRequestInterval)
+        let fireAt = max(now, earliest)
+        lastRequestAt = fireAt
+
+        let wait = fireAt.timeIntervalSince(now)
+        if wait > 0 {
+            try? await Task.sleep(nanoseconds: UInt64(wait * 1_000_000_000))
         }
-        lastRequestAt = Date()
     }
 
     private func url(_ path: String, query: [String: String] = [:]) -> URL? {
@@ -676,12 +750,26 @@ actor FollowFeedService {
     }
 
     private struct FeedCache: Codable {
+        /// 落盘格式版本。旧文件没有这个字段，读的时候按 1 处理。
+        var version: Int?
         var mid: Int64
         var ups: [String: CachedUp]
         /// 分组成员快照（key 是 tagId 字符串）。
         /// 落盘是为了断网时仍然知道「这个分组该翻谁」——没有它，离线只能看到空列表。
         var members: [String: CachedMembers]? = nil
     }
+
+    /// 缓存文件的读写都走这条串行队列，别占着 actor 执行器。
+    ///
+    /// 之前 `saveCache()` 是「编码整包 JSON + 原子写」同步跑在 actor 上，
+    /// 每补一批 UP 就阻塞一次，期间其他页面的 `firstPage / nextPage` 只能排队。
+    private static let cacheIOQueue = DispatchQueue(label: "app.favouritebilibili.feed-cache", qos: .utility)
+
+    /// 当前落盘格式版本。结构变更时 +1，旧版本按空缓存重建（并留一条日志）。
+    ///
+    /// 本次只是**新增**了可选字段 `version`，旧文件仍然能读（缺字段按 1 处理），
+    /// 所以维持 1 —— 不为了加个版本号就把用户已有的缓存清掉。
+    private static let cacheVersion = 1
 
     private var cacheFileURL: URL? {
         guard let base = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first else {
@@ -695,22 +783,50 @@ actor FollowFeedService {
     }
 
     /// 切账号时重建缓存，避免串到上一个账号的分组内容。
-    private func prepareCache(for mid: Int64) {
+    private func prepareCache(for mid: Int64) async {
         guard cacheMid != mid else { return }
         cacheMid = mid
         cache = FeedCache(mid: mid, ups: [:])
 
-        guard let file = cacheFileURL,
-              let data = try? Data(contentsOf: file),
-              let decoded = try? JSONDecoder().decode(FeedCache.self, from: data),
-              decoded.mid == mid else {
+        guard let file = cacheFileURL else { return }
+        guard let data = await Self.readData(at: file) else { return }
+
+        guard let decoded = try? JSONDecoder().decode(FeedCache.self, from: data) else {
+            SafeLog.info("关注流缓存解码失败，按空缓存继续")
+            return
+        }
+        guard decoded.mid == mid else { return }
+        // 旧版本（含没有 version 字段的 v1）一律按空缓存重建，避免读到结构对不上的数据。
+        guard (decoded.version ?? 1) >= Self.cacheVersion else {
+            SafeLog.info("关注流缓存版本过旧，按空缓存重建")
             return
         }
         cache = decoded
     }
 
+    /// 读盘放到后台队列：`prepare()` 在首屏链路上，不能为了读一个 JSON 卡住 actor。
+    nonisolated private static func readData(at url: URL) async -> Data? {
+        await withCheckedContinuation { (continuation: CheckedContinuation<Data?, Never>) in
+            cacheIOQueue.async {
+                continuation.resume(returning: try? Data(contentsOf: url))
+            }
+        }
+    }
+
     private func saveCache() {
-        guard let file = cacheFileURL, let data = try? JSONEncoder().encode(cache) else { return }
-        try? data.write(to: file, options: .atomic)
+        guard let file = cacheFileURL else { return }
+        var snapshot = cache
+        snapshot.version = Self.cacheVersion
+        Self.cacheIOQueue.async {
+            guard let data = try? JSONEncoder().encode(snapshot) else {
+                SafeLog.info("关注流缓存编码失败，本次不落盘")
+                return
+            }
+            do {
+                try data.write(to: file, options: .atomic)
+            } catch {
+                SafeLog.info("关注流缓存写入失败：\(type(of: error))")
+            }
+        }
     }
 }

@@ -308,6 +308,8 @@ struct BilibiliPlayerView: UIViewRepresentable {
         }, tapWindow);
       }, true);
 
+      // 800ms 轮询：状态变化（进出全屏）最多迟 0.8 秒被感知，肉眼几乎看不出，
+      // 但比 300ms 少跑近三分之一的 JS 定时器 —— 播放全程都在跑的循环，省电优先。
       window.setInterval(function () {
         // 播放器换源 / 切全屏会重建控件栏，按钮跟着丢，这里顺手补回来。
         ensureSeekButtons();
@@ -323,7 +325,7 @@ struct BilibiliPlayerView: UIViewRepresentable {
           window.setTimeout(nudgeLayout, 320);
           window.setTimeout(nudgeLayout, 760);
         }
-      }, 300);
+      }, 800);
     })();
     """
 }
@@ -546,6 +548,7 @@ final class FullscreenPlayerViewController: UIViewController {
         let closeButton = UIButton(type: .system)
         closeButton.setImage(UIImage(systemName: "xmark"), for: .normal)
         closeButton.tintColor = .white
+        closeButton.accessibilityLabel = "退出全屏"
         closeButton.backgroundColor = UIColor.black.withAlphaComponent(0.35)
         closeButton.layer.cornerRadius = 16
         closeButton.translatesAutoresizingMaskIntoConstraints = false

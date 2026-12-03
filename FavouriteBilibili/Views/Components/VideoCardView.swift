@@ -45,6 +45,8 @@ struct VideoCardView: View {
             }
             .foregroundStyle(.secondary)
         }
+        // 旁白把「标题 + UP + 播放量」读成一整条，而不是拆成三段零散文字。
+        .accessibilityElement(children: .combine)
     }
 }
 
@@ -127,6 +129,8 @@ struct FeedCardView: View {
             Theme.card,
             in: RoundedRectangle(cornerRadius: 13, style: .continuous)
         )
+        // 一张卡片对旁白只算一个元素，读的时候是「标题，UP 名，播放量」。
+        .accessibilityElement(children: .combine)
     }
 
     private var avatar: some View {

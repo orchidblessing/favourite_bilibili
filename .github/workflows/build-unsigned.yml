@@ -85,6 +85,12 @@ jobs:
               ;;
           esac
 
+      # 本机没有编译器，preflight 是推送前的启发式自查。放到 CI 里再跑一遍：
+      # 拦住「括号不平 / 实例里裸用 static 成员 / 新 swift 没登记进 pbxproj」这类笔误，
+      # 免得为一行手误白等一轮 xcodebuild。纯 shell + awk，几秒跑完。
+      - name: Static preflight
+        run: bash scripts/preflight.sh
+
       - name: Build (Release, unsigned)
         run: |
           set -o pipefail

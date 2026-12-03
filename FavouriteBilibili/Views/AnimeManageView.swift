@@ -52,20 +52,27 @@ struct AnimeManageView: View {
                 }
 
                 Section {
-                    Button {
-                        Task { await store.checkAllLinks() }
-                    } label: {
+                    if let progress = store.checkProgress {
                         HStack {
                             Label("检测全部链接", systemImage: "waveform.path.ecg")
                             Spacer()
-                            if let progress = store.checkProgress {
-                                Text(progress)
-                                    .font(.system(size: 11))
-                                    .foregroundStyle(.secondary)
-                            }
+                            Text(progress)
+                                .font(.system(size: 11))
+                                .foregroundStyle(.secondary)
                         }
+                        Button(role: .cancel) {
+                            store.cancelCheckAllLinks()
+                        } label: {
+                            Label("停止检测", systemImage: "stop.circle")
+                        }
+                    } else {
+                        Button {
+                            Task { await store.checkAllLinks() }
+                        } label: {
+                            Label("检测全部链接", systemImage: "waveform.path.ecg")
+                        }
+                        .disabled(store.items.isEmpty)
                     }
-                    .disabled(store.checkProgress != nil || store.items.isEmpty)
                 } header: {
                     Text("链接")
                 } footer: {

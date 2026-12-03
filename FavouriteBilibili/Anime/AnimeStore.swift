@@ -57,6 +57,8 @@ final class AnimeStore: ObservableObject {
 
     private var didLoad = false
     private var suppressPersist = false
+    /// 批量检测的停止标记，见 `cancelCheckAllLinks()`。
+    private var checkShouldStop = false
 
     nonisolated init() {}
 
@@ -268,11 +270,17 @@ final class AnimeStore: ObservableObject {
     }
 
     /// 依次检测所有链接。故意串行：站点大多有反爬，并发容易被一起拦。
+    ///
+    /// 支持中途停止：`cancelCheckAllLinks()` 只置标记，当前这一次请求走完就收尾，
+    /// 已检测到的结果照常写回，不会白跑。
     func checkAllLinks() async {
         guard checkProgress == nil, !items.isEmpty else { return }
+        checkShouldStop = false
         let total = items.count
 
         for (offset, snapshot) in items.enumerated() {
+            if checkShouldStop { break }
+
             checkProgress = "正在检测 \(offset + 1)/\(total)"
             checkingLinkIDs.insert(snapshot.id)
             let state = await AnimeMetadataService.shared.checkLinkState(snapshot.url)
@@ -284,7 +292,15 @@ final class AnimeStore: ObservableObject {
                 persist()
             }
         }
+        checkShouldStop = false
         checkProgress = nil
+    }
+
+    /// 停止批量检测。当前进行中的那一次请求会走完，结果照常保存。
+    func cancelCheckAllLinks() {
+        guard checkProgress != nil else { return }
+        checkShouldStop = true
+        checkProgress = "正在停止…"
     }
 
     // MARK: - 备份

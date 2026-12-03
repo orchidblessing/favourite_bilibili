@@ -327,16 +327,28 @@ final class VideoCache: ObservableObject {
         for entry in kept {
             map[entry.bvid] = entry
         }
+        let dropped = entries.values.filter { map[$0.bvid] == nil }
         entries = map
+
+        // 淘汰的条目要连封面 / 头像文件一起删，否则这些图只能等到全局 120MB 上限清理才被带走。
+        if !dropped.isEmpty {
+            let targets = Array(dropped)
+            Task { await self.purgeImages(for: targets) }
+        }
     }
 
     private func schedulePersist() {
         let snapshot = Array(entries.values)
         ioQueue.async {
             guard let data = try? JSONEncoder().encode(CacheFile(version: 1, entries: snapshot)) else {
+                SafeLog.info("视频缓存编码失败，本次不落盘")
                 return
             }
-            try? data.write(to: Self.fileURL, options: .atomic)
+            do {
+                try data.write(to: Self.fileURL, options: .atomic)
+            } catch {
+                SafeLog.info("视频缓存写入失败：\(type(of: error))")
+            }
         }
     }
 

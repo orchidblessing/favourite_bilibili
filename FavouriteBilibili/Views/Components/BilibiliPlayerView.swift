@@ -7,11 +7,14 @@ import WebKit
 /// 这里刻意不自行解析播放地址（不涉及 dash / 加密流解析），只嵌入 B 站官方提供的
 /// `player.bilibili.com` 播放页，版权与播放统计仍归官方，也避免触碰付费内容的接口边界。
 ///
-/// 官方移动播放页（`mbplayer.html`）有两处与原生客户端不一致的行为，这里用注入脚本补齐：
+/// 官方移动播放页（`mbplayer.html`）有三处与原生客户端不一致的行为，这里用注入脚本补齐：
 /// 1. 播放器把 `<video>` 的 `onclick` 直接接到 `PAGE_CLICK -> videoToggle()`，也就是
 ///    「点一下画面就切播放/暂停」，没有单击/双击之分。注入脚本在捕获阶段接管这个点击，
 ///    还原成原生客户端的语义：单击切控件显隐、双击切播放状态。
-/// 2. 全屏只是把播放器容器 `position: fixed` 撑满 iframe，跨不出宿主边界，在 WebView 里
+/// 2. WebView 拿不到横向滑动手势（滚动被关、事件被播放器接管），无法左右滑动切进度。
+///    注入脚本在画面中部左右两侧各浮一个「−10s / +10s」圆钮，不挤占底部控件栏，
+///    直接调播放器的 seek 补齐。
+/// 3. 全屏只是把播放器容器 `position: fixed` 撑满 iframe，跨不出宿主边界，在 WebView 里
 ///    等价于没有反应。注入脚本轮询 `player.isFullScreen()`，状态一变就通知原生把 WebView
 ///    移进横屏全屏容器，退出时再移回来。
 struct BilibiliPlayerView: UIViewRepresentable {
@@ -100,6 +103,136 @@ struct BilibiliPlayerView: UIViewRepresentable {
         }
       }
 
+      // MARK: - 前进 / 后退 10 秒
+
+      // 播放器自己的控件栏里塞不下东西：底部左簇已经有播放、时间、进度条，再挤两个按钮
+      // 会把可拖动的进度条压到只剩几十像素。所以照 iOS 原生播放器的做法，改成画面中部
+      // 左右两侧各浮一个半透明圆钮，完全不参与控件栏的布局。
+      var seekStepSeconds = 10;
+
+      function seekIconHTML(forward) {
+        // 圆弧 300°，缺口留在正上方一侧；箭头画在弧的末端、沿切线方向，
+        // 数字 10 落在圆心，观感对齐 iOS 原生的 gobackward.10 / goforward.10。
+        var arc = forward ? 'M21.79 10.5 A9 9 0 1 1 14 6' : 'M6.21 10.5 A9 9 0 1 0 14 6';
+        var head = forward ? 'M18.4 6 L14 2.9 L14 9.1 Z' : 'M9.6 6 L14 2.9 L14 9.1 Z';
+        return '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 28 28" width="100%" height="100%" fill="none">'
+          + '<path d="' + arc + '" stroke="currentColor" stroke-width="2.4" stroke-linecap="butt"/>'
+          + '<path d="' + head + '" fill="currentColor" stroke="none"/>'
+          + '<text x="14" y="18.1" text-anchor="middle" font-size="8.6" font-weight="600"'
+          + ' font-family="-apple-system,BlinkMacSystemFont,sans-serif" fill="currentColor">10</text>'
+          + '</svg>';
+      }
+
+      function injectSeekStyle() {
+        if (document.getElementById('__fbSeekStyle')) { return; }
+        var style = document.createElement('style');
+        style.id = '__fbSeekStyle';
+        style.textContent = [
+          '.fb-seek-overlay{position:absolute;top:50%;margin-top:-24px;width:48px;height:48px;',
+          'border-radius:50%;background:rgba(0,0,0,.38);display:flex;align-items:center;',
+          'justify-content:center;color:#fff;z-index:20;cursor:pointer;opacity:.9;',
+          '-webkit-tap-highlight-color:transparent;-webkit-touch-callout:none;',
+          '-webkit-user-select:none;user-select:none;transition:opacity .18s ease,background .18s ease}',
+          '.fb-seek-overlay svg{display:block;width:26px;height:26px}',
+          '.fb-seek-overlay:active{opacity:1;background:rgba(0,0,0,.62)}',
+          '.fb-seek-rewind{left:12px}',
+          '.fb-seek-forward{right:12px}'
+        ].join('');
+        var parent = document.head || document.documentElement;
+        if (parent) { parent.appendChild(style); }
+      }
+
+      // 播放器可能是 gsl 皮肤的 .gsl-video，也可能是 bpx 皮肤的 .bpx-player-video-wrap video，
+      // 都找不到时退化成页面里第一个有源地址的 video。
+      function activeVideo() {
+        var video = document.querySelector('.gsl-video');
+        if (video) { return video; }
+        video = document.querySelector('.bpx-player-video-wrap video');
+        if (video) { return video; }
+        var list = document.querySelectorAll('video');
+        for (var index = 0; index < list.length; index += 1) {
+          if (list[index].currentSrc) { return list[index]; }
+        }
+        return list.length > 0 ? list[0] : null;
+      }
+
+      function seekBy(delta) {
+        var video = activeVideo();
+        var instance = player();
+
+        var current = null;
+        if (video && isFinite(video.currentTime)) { current = video.currentTime; }
+        if (current === null && instance && typeof instance.getCurrentTime === 'function') {
+          try { current = instance.getCurrentTime(); } catch (error) { current = null; }
+        }
+        if (current === null || isNaN(current)) { return; }
+
+        var duration = null;
+        if (video && isFinite(video.duration) && video.duration > 0) { duration = video.duration; }
+        if (duration === null && instance && typeof instance.getDuration === 'function') {
+          try { duration = instance.getDuration(); } catch (error) { duration = null; }
+        }
+
+        var target = current + delta;
+        if (target < 0) { target = 0; }
+        // 留 0.4 秒余量：直接 seek 到片尾会触发播放结束，倒退也退不回来。
+        if (duration !== null && isFinite(duration) && duration > 0 && target > duration - 0.4) {
+          target = Math.max(0, duration - 0.4);
+        }
+
+        // 优先走播放器自己的 seek：它会同步弹幕、缓冲状态和进度条；失败再直接改 video。
+        if (instance && typeof instance.seek === 'function') {
+          try {
+            var pending = instance.seek(target);
+            if (pending && typeof pending.catch === 'function') {
+              pending.catch(function () {
+                if (video) { try { video.currentTime = target; } catch (error) {} }
+              });
+            }
+            return;
+          } catch (error) {}
+        }
+        if (video) { try { video.currentTime = target; } catch (error) {} }
+      }
+
+      function makeSeekButton(forward) {
+        var button = document.createElement('div');
+        button.className = 'fb-seek-overlay ' + (forward ? 'fb-seek-forward' : 'fb-seek-rewind');
+        button.setAttribute('role', 'button');
+        button.setAttribute('tabindex', '0');
+        button.setAttribute('aria-label', forward ? '前进 10 秒' : '后退 10 秒');
+        button.setAttribute('data-fb-seek', forward ? 'forward' : 'rewind');
+        button.innerHTML = seekIconHTML(forward);
+
+        button.addEventListener('touchstart', function (event) {
+          // 别让这一次触摸被播放器的「点画面切控件显隐」吃掉
+          event.stopPropagation();
+        }, false);
+
+        button.addEventListener('click', function (event) {
+          event.preventDefault();
+          event.stopPropagation();
+          if (event.stopImmediatePropagation) { event.stopImmediatePropagation(); }
+          seekBy(forward ? seekStepSeconds : -seekStepSeconds);
+        }, false);
+
+        return button;
+      }
+
+      function ensureSeekButtons() {
+        if (document.querySelector('.fb-seek-overlay')) { return; }
+
+        // 挂在播放器容器的定位层上：gsl 皮肤是 .gsl-wrap，bpx 皮肤是 .bpx-player-container。
+        var stage = document.querySelector('.gsl-wrap');
+        if (!stage) { stage = document.querySelector('.bpx-player-container'); }
+        if (!stage) { stage = document.querySelector('.bpx-player-video-area'); }
+        if (!stage) { return; }
+
+        injectSeekStyle();
+        stage.appendChild(makeSeekButton(false));
+        stage.appendChild(makeSeekButton(true));
+      }
+
       function injectLayoutFix() {
         if (document.getElementById('__fbLayoutFix')) { return; }
         var style = document.createElement('style');
@@ -145,6 +278,12 @@ struct BilibiliPlayerView: UIViewRepresentable {
         document.addEventListener('DOMContentLoaded', injectLayoutFix, { once: true });
       }
 
+      if (document.readyState === 'loading') {
+        document.addEventListener('DOMContentLoaded', ensureSeekButtons, { once: true });
+      } else {
+        ensureSeekButtons();
+      }
+
       window.addEventListener('resize', function () {
         window.setTimeout(nudgeLayout, 60);
       });
@@ -170,6 +309,8 @@ struct BilibiliPlayerView: UIViewRepresentable {
       }, true);
 
       window.setInterval(function () {
+        // 播放器换源 / 切全屏会重建控件栏，按钮跟着丢，这里顺手补回来。
+        ensureSeekButtons();
         var instance = player();
         if (!instance || typeof instance.isFullScreen !== 'function') { return; }
         var active = false;

@@ -3,7 +3,7 @@
 <head>
 <meta charset="UTF-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-<title>FavouriteBilibili · 原型 v0.5</title>
+<title>FavouriteBilibili · 原型 v0.7</title>
 <style>
   :root{
     --bg:#0A0B0E;
@@ -167,6 +167,11 @@
     position:absolute;left:7px;bottom:7px;font-size:9.5px;font-weight:700;color:#2A0A13;
     background:linear-gradient(120deg,#FFC9D8,#FB7299);padding:2px 6px;border-radius:4px;
   }
+  /* 已看：右上角深色胶囊（照 Swift 的 FeedCardView overlay 位置） */
+  .badge-seen{
+    position:absolute;right:7px;top:7px;font-size:9px;font-weight:700;color:rgba(255,255,255,.95);
+    background:rgba(0,0,0,.5);padding:2px 6px;border-radius:9px;backdrop-filter:blur(4px);
+  }
   .card-body{padding:8px 9px 9px}
   .card-title{
     font-size:12.8px;line-height:1.42;font-weight:600;color:#EDEEF2;
@@ -223,6 +228,8 @@
   .detail-head{
     position:absolute;top:44px;left:0;right:0;z-index:30;display:flex;align-items:center;justify-content:space-between;
     padding:8px 12px;
+    /* 滚动后播放器会顶到这排按钮下面，加一层很淡的渐变保证按钮可读 */
+    background:linear-gradient(180deg,rgba(11,12,16,.5),rgba(11,12,16,0));
   }
   .d-btn{
     width:32px;height:32px;border-radius:50%;display:grid;place-items:center;cursor:pointer;
@@ -242,7 +249,10 @@
   .follow{
     padding:6px 14px;border-radius:16px;font-size:11.5px;font-weight:700;cursor:pointer;
     background:var(--pink);color:#2A0A13;border:none;font-family:inherit;
+    display:inline-flex;align-items:center;gap:4px;flex:0 0 auto;transition:.16s;
   }
+  .follow:hover{filter:brightness(1.05)}
+  .follow .caret{font-style:normal;font-size:8.5px;opacity:.7}
   .follow.done{background:rgba(255,255,255,.08);color:var(--text-2);border:1px solid var(--line)}
   .player{
     height:196px;border-radius:14px;overflow:hidden;position:relative;border:1px solid rgba(255,255,255,.08);
@@ -251,9 +261,90 @@
   .player .pin{
     width:52px;height:52px;border-radius:50%;background:rgba(255,255,255,.92);color:#111;
     display:grid;place-items:center;font-size:17px;padding-left:3px;box-shadow:0 10px 26px rgba(0,0,0,.5);
+    position:relative;z-index:2;
   }
-  .player .hook{position:absolute;bottom:10px;left:12px;right:12px;display:flex;justify-content:space-between;
-    font-size:10px;color:rgba(255,255,255,.55)}
+  .player-host{display:block}
+  .pnote{font-size:9.5px;color:var(--text-3);margin:-12px 2px 16px;line-height:1.6}
+
+  /* 清晰度按钮：叠在播放器右上角，点开选档位（默认 720P） */
+  .qbtn{
+    position:absolute;top:9px;right:9px;z-index:3;display:inline-flex;align-items:center;gap:3px;
+    padding:4px 9px;border-radius:9px;background:rgba(0,0,0,.55);backdrop-filter:blur(8px);
+    border:1px solid rgba(255,255,255,.18);color:#fff;font-size:10.5px;font-weight:700;
+    font-family:inherit;cursor:pointer;transition:.16s;
+  }
+  .qbtn:hover{background:rgba(0,0,0,.74);border-color:rgba(255,255,255,.34)}
+  .qbtn i{font-style:normal;font-size:8px;opacity:.7;margin-left:1px}
+
+  /* 播放器内的控制层：全屏 / ±10 秒 / 进度条 / 倍速 */
+  .fsbtn{
+    position:absolute;top:9px;left:9px;z-index:3;width:27px;height:27px;border-radius:9px;
+    display:grid;place-items:center;background:rgba(0,0,0,.55);backdrop-filter:blur(8px);
+    border:1px solid rgba(255,255,255,.18);color:#fff;font-size:12px;cursor:pointer;
+    font-family:inherit;transition:.16s;padding:0;
+  }
+  .fsbtn:hover{background:rgba(0,0,0,.74)}
+  .seek{
+    position:absolute;top:50%;margin-top:-19px;z-index:3;width:38px;height:38px;border-radius:50%;
+    display:grid;place-items:center;background:rgba(0,0,0,.42);border:1px solid rgba(255,255,255,.16);
+    color:#fff;font-size:9px;font-weight:700;letter-spacing:.2px;cursor:pointer;
+    font-family:inherit;transition:.16s;backdrop-filter:blur(6px);line-height:1.15;padding:0;
+  }
+  .seek:hover{background:rgba(0,0,0,.6)}
+  .seek:active{background:rgba(0,0,0,.72)}
+  .seek.left{left:10px}
+  .seek.right{right:10px}
+  .pbar{
+    position:absolute;left:10px;right:10px;bottom:24px;height:3px;border-radius:2px;
+    background:rgba(255,255,255,.2);z-index:3;overflow:hidden;
+  }
+  .pbar i{display:block;height:100%;width:0;background:var(--pink);border-radius:2px;transition:width .25s linear}
+  .pfoot{
+    position:absolute;left:10px;right:10px;bottom:5px;z-index:3;display:flex;align-items:center;gap:7px;
+    font-size:9.5px;color:rgba(255,255,255,.6);font-variant-numeric:tabular-nums;
+  }
+  .pfoot .sp{flex:1}
+  .mbtn{
+    border:1px solid rgba(255,255,255,.2);background:rgba(0,0,0,.4);color:#fff;border-radius:7px;
+    font-size:9.5px;font-weight:700;padding:2px 7px;cursor:pointer;font-family:inherit;transition:.15s;
+  }
+  .mbtn:hover{background:rgba(0,0,0,.6)}
+  /* 全屏层：铺满手机屏幕，真机是横屏容器，原型用同框满屏模拟 */
+  .fslayer{position:absolute;inset:0;z-index:96;background:#000;display:none}
+  .fslayer.on{display:block}
+  /* 全屏里用左上角「退出全屏」当出口，播放器自带的 ⛶ 收起来，避免两个按钮打架 */
+  .fslayer .fsbtn{display:none}
+  .fslayer .player{position:absolute!important;inset:0;height:auto!important;width:auto!important;
+    margin:0!important;border:none!important;border-radius:0!important;background:#000}
+  .fs-tip{
+    position:absolute;top:52px;left:0;right:0;text-align:center;z-index:4;
+    font-size:9.5px;color:rgba(255,255,255,.5);pointer-events:none;
+  }
+  .fs-exit{
+    position:absolute;top:14px;left:12px;z-index:5;display:flex;align-items:center;gap:5px;
+    font-size:10px;font-weight:700;color:#fff;background:rgba(0,0,0,.55);border:1px solid rgba(255,255,255,.2);
+    border-radius:9px;padding:5px 9px;cursor:pointer;font-family:inherit;backdrop-filter:blur(8px);
+  }
+
+  /* 清晰度 / 关注分组：单选项行（和分组排序同一套观感） */
+  .qrow{
+    display:flex;align-items:center;gap:10px;padding:11px 12px;border-radius:12px;cursor:pointer;
+    background:rgba(255,255,255,.04);border:1px solid rgba(255,255,255,.06);transition:.15s;margin-bottom:6px;
+  }
+  .qrow:hover{background:rgba(255,255,255,.07)}
+  .qrow .qn{flex:1;font-size:12.8px;font-weight:700;display:flex;align-items:center;gap:7px;min-width:0}
+  .qrow .qs{font-size:10.5px;color:var(--text-3);flex:0 0 auto}
+  .qrow .qtag{
+    font-size:8.5px;font-weight:800;padding:1px 5px;border-radius:4px;letter-spacing:0;
+    color:#FFC9D8;background:rgba(251,114,153,.16);border:1px solid rgba(251,114,153,.3);
+  }
+  .qrow .qtag.vip{color:#FFD37A;background:rgba(255,211,122,.12);border-color:rgba(255,211,122,.34)}
+  .qrow .qchk{
+    width:18px;height:18px;border-radius:50%;flex:0 0 18px;display:grid;place-items:center;
+    border:1.6px solid rgba(255,255,255,.2);color:transparent;font-size:10px;font-weight:800;transition:.15s;
+  }
+  .qrow.on{border-color:rgba(251,114,153,.45);background:rgba(251,114,153,.08)}
+  .qrow.on .qchk{background:var(--pink);border-color:var(--pink);color:#2A0A13}
   .blocks{display:flex;flex-direction:column;gap:10px;margin-bottom:18px}
   .info-card{background:var(--panel);border:1px solid rgba(255,255,255,.05);border-radius:12px;padding:12px 13px}
   .info-card .k{font-size:10.5px;color:var(--text-3);letter-spacing:.5px;margin-bottom:6px;font-weight:600}
@@ -902,6 +993,33 @@
         </div>
       </div>
 
+      <!-- 清晰度 sheet -->
+      <div class="sheet" id="sheetQuality">
+        <div class="grab"></div>
+        <h3>清晰度</h3>
+        <div class="desc">默认 <b>720P</b>，画质与流量的折中档。档位受登录态与大会员权限约束 —— 没有权限的档位官方播放器会自动回落，不会卡住不播。</div>
+        <div class="sheet-body"><div id="qualityList"></div></div>
+        <div class="sheet-foot"><button class="btn ghost wide" data-close>取消</button></div>
+      </div>
+
+      <!-- 倍速 sheet -->
+      <div class="sheet" id="sheetRate">
+        <div class="grab"></div>
+        <h3>播放速度</h3>
+        <div class="desc">倍速跨视频记住：选中的档位下一条视频继续用。换清晰度 / 切 P 会被播放器重置，注入脚本会持续校正回这个值。</div>
+        <div class="sheet-body"><div id="rateList"></div></div>
+        <div class="sheet-foot"><button class="btn ghost wide" data-close>取消</button></div>
+      </div>
+
+      <!-- 关注 / 关注分组 sheet -->
+      <div class="sheet" id="sheetFollow">
+        <div class="grab"></div>
+        <h3 id="followTitle">关注到分组</h3>
+        <div class="desc" id="followDesc"></div>
+        <div class="sheet-body"><div id="followGroupList"></div></div>
+        <div class="sheet-foot" id="followFoot"></div>
+      </div>
+
       <!-- 清理确认 sheet -->
       <div class="sheet" id="sheetPurge">
         <div class="grab"></div>
@@ -913,6 +1031,12 @@
         </div>
       </div>
 
+      <!-- 全屏播放层（原生横屏容器的模拟容器） -->
+      <div class="fslayer" id="fsLayer">
+        <div class="fs-tip">全屏 · 原生把 WebView 移进横屏容器，画面按 contain 铺满</div>
+        <button class="fs-exit" id="btnExitFull">✕ 退出全屏</button>
+      </div>
+
       <div class="toast" id="toast"></div>
       <div class="homebar"></div>
     </div>
@@ -921,7 +1045,7 @@
 
 <!-- ============ 说明面板 ============ -->
 <div class="side">
-  <div class="kicker" id="protoKicker">Prototype · v0.5</div>
+  <div class="kicker" id="protoKicker">Prototype · v0.7</div>
   <h2>首页 = 关注 UP 的<br/>视频瀑布流</h2>
   <p class="lead">
     移植 resource-hub 已验证的链路：应用内登录抓 cookie → nav 校验 → 关注分组 → 按 UP 拉最新投稿 →
@@ -954,6 +1078,39 @@
       <li>更新已有时只换主链接，<b>旧地址自动进备用</b>，集数和更新日不动</li>
       <li>如果这条 BV 已经作为主链接或备用链接存在，进弹层会默认停在「更新已有」并选中那部番</li>
       <li>首页关注流点进详情页也一样能加，不用先切到追番页再手贴链接</li>
+    </ul>
+  </div>
+
+  <div class="block">
+    <div class="block-t">播放与刷新补齐（v0.7）</div>
+    <div class="states">
+      <button class="state-btn" id="jumpDetail2">跳到详情页</button>
+      <button class="state-btn" id="demoRefresh">模拟下拉刷新</button>
+      <button class="state-btn" id="demoSeen">标记已看并返回</button>
+    </div>
+    <ul class="tips" style="margin-top:12px">
+      <li><b>已看角标</b>：点开过详情的视频，封面右上角出现「已看」；与能否离线无关</li>
+      <li><b>刷新保留分页</b>：刷新只把新投稿插到最前，已加载的分页不退回第一页，也不打散顺序</li>
+      <li><b>倍速</b> 0.5x–2x，跨视频记住；换清晰度 / 切 P 被播放器重置后，注入脚本会持续校正</li>
+      <li><b>续播</b>：进度按视频记住，再进来从上次位置继续；距片尾 3 秒内视为看完并清记录</li>
+      <li><b>±10 秒浮钮</b>挂在画面中部左右，不挤底部控件栏；<b>全屏</b>走左上角 ⛶（真机是原生横屏容器）</li>
+      <li><b>相关推荐</b>换成按相似度取的列表，点一条接着看（不是「TA 的其他视频」）</li>
+    </ul>
+  </div>
+
+  <div class="block">
+    <div class="block-t">清晰度与关注（新增）</div>
+    <div class="states">
+      <button class="state-btn" id="jumpDetail">跳到详情页</button>
+      <button class="state-btn" id="jumpQuality">选清晰度</button>
+    </div>
+    <ul class="tips" style="margin-top:12px">
+      <li>播放器右上角新增 <b>清晰度</b> 按钮，默认 <b>720P</b>；选了就跨视频记住</li>
+      <li>档位与权限对齐官方：1080P 需登录、1080P 高码率需大会员，没权限会自动回落而不是卡住</li>
+      <li>UP 行右侧是 <b>关注按钮</b>：未关注显示「+ 关注」，已关注显示「已关注 ▾」</li>
+      <li>关注时选 <b>一个</b> 分组（B 站同一时间只归一个分组，不支持多选）；已关注可换分组</li>
+      <li>「取消关注」在弹层左下角，取关后按钮回到「+ 关注」，原分组会记住，再关注一次就能回原位</li>
+      <li>人数联动：关注 / 取关会改分组角标与「我的」页关注数，首页投稿池子不重算（数据写死）</li>
     </ul>
   </div>
 
@@ -1021,14 +1178,17 @@
   <div class="block">
     <div class="block-t">版本与存档</div>
     <div class="states">
-      <span class="state-btn active" style="cursor:default" id="verNow">当前 v0.5</span>
+      <span class="state-btn active" style="cursor:default" id="verNow">当前 v0.7</span>
+      <a class="state-btn" style="text-decoration:none" href="dist/v0.6/index.html" target="_blank">v0.6 存档 ↗</a>
+      <a class="state-btn" style="text-decoration:none" href="dist/v0.5/index.html" target="_blank">v0.5 存档 ↗</a>
       <a class="state-btn" style="text-decoration:none" href="dist/v0.4/index.html" target="_blank">v0.4 存档 ↗</a>
       <a class="state-btn" style="text-decoration:none" href="dist/v0.3/index.html" target="_blank">v0.3 存档 ↗</a>
       <a class="state-btn" style="text-decoration:none" href="dist/v0.2/index.html" target="_blank">v0.2 存档 ↗</a>
     </div>
     <div class="hint" style="padding:9px 2px 0">
       改动大的版本，先把当前 <b>index.html</b> 连同 README 复制到 <b>dist/&lt;版本&gt;/</b> 再动当前文件。
-      存档页是自包含的，可以单独打开。
+      存档页是自包含的，可以单独打开。<br/>
+      需求 / 原型 / App 的三栏进度口径在 <b>doc/PROGRESS.md</b>，原型与 App 谁领先以那里为准。
     </div>
   </div>
 
@@ -1041,8 +1201,8 @@
 <script>
 /* ================= 版本 ================= */
 // 改版本时同步：这里、<title>、右侧「当前 vX.Y」按钮，然后把旧版存档到 dist/<版本>/
-const PROTO_VERSION = 'v0.5';
-const PROTO_DATE = '2026-12-03';
+const PROTO_VERSION = 'v0.7';
+const PROTO_DATE = '2026-12-04';
 
 /* ================= 数据 ================= */
 // g = 该 UP 所属的关注分组（真实场景由 /x/relation/tag 返回，这里写死演示）
@@ -1099,7 +1259,11 @@ const VIDEOS = [
 
 // 发布时间由「距今小时数」算出，NEW 判定实时计算（不是写死的布尔值）
 const BOOT_AT = Date.now();
-VIDEOS.forEach(v => { v.pub = BOOT_AT - v.h * 3600 * 1000; });
+VIDEOS.forEach((v, i) => {
+  v.pub = BOOT_AT - v.h * 3600 * 1000;
+  // 稳定 id：刷新会把新条目 unshift 进来，下标会整体后移，凡是「记住某个视频」的地方都用 id
+  v.id = i;
+});
 
 // NEW 判定窗口：'today' 当天 0 点后 | 数字 = 滚动小时数
 let newWindow = 24;
@@ -1321,6 +1485,7 @@ function cardHTML(v, i){
         ${coverArt(v)}
         <div class="play"><span>▶</span></div>
         ${isNew(v) ? '<div class="badge-new">NEW</div>' : ''}
+        ${watched.has(v.id) ? '<div class="badge-seen">已看</div>' : ''}
         <div class="dur">${v.dur}</div>
       </div>
       <div class="card-body">
@@ -1449,14 +1614,282 @@ function bindEmptyBtns(){
   const c = $('#btnRetry'); if (c) c.onclick = () => { state.feed='skeleton'; renderFeed(); setTimeout(()=>{ state.feed='normal'; renderFeed(); toast('重新获取完成'); }, 1100); };
 }
 
+/* ================= 播放清晰度 ================= */
+// 档位与 B 站 qn 对齐：112(1080P 高码率) / 80(1080P) / 64(720P) / 32(480P) / 16(360P)。
+// 默认 720P：App 内必须先登录才有首页流，720P 是登录态下稳定可用、又不至于吃流量的一档。
+const QUALITIES = [
+  { qn:112, short:'1080P+', name:'1080P 高码率', note:'需大会员',  badge:'大会员', vip:true },
+  { qn:80,  short:'1080P',  name:'1080P',        note:'需登录',    badge:'',       vip:false },
+  { qn:64,  short:'720P',   name:'720P',         note:'免大会员',  badge:'默认',   vip:false },
+  { qn:32,  short:'480P',   name:'480P',         note:'省流量',    badge:'',       vip:false },
+  { qn:16,  short:'360P',   name:'360P',         note:'弱网兜底',  badge:'',       vip:false }
+];
+let currentQn = 64;           // 跨视频记住，和倍速同一套策略
+function curQuality(){
+  return QUALITIES.find(q => q.qn === currentQn) || QUALITIES[2];
+}
+
+function renderQualityList(){
+  $('#qualityList').innerHTML = QUALITIES.map(q => `
+    <div class="qrow ${q.qn === currentQn ? 'on' : ''}" data-qn="${q.qn}">
+      <div class="qn">${q.name}${q.badge ? `<span class="qtag ${q.vip ? 'vip' : ''}">${q.badge}</span>` : ''}</div>
+      <div class="qs">${q.note}</div>
+      <div class="qchk">✓</div>
+    </div>`).join('');
+
+  $$('#qualityList .qrow').forEach(row => row.onclick = () => {
+    const qn = Number(row.dataset.qn);
+    if (qn === currentQn){ closeSheets(); return; }
+    currentQn = qn;
+    const q = curQuality();
+    const now = $('#qNow'); if (now) now.textContent = q.short;
+    const hint = $('#qHint'); if (hint) hint.textContent = '官方播放器 · WebView · 清晰度 ' + q.name + ' · 登录态生效';
+    closeSheets();
+    toast('清晰度已切到 ' + q.name + (q.vip ? '（需大会员，无权限会自动回落）' : ''));
+  });
+}
+
+function openQualitySheet(){
+  renderQualityList();
+  openSheet('sheetQuality');
+}
+
+/* ================= 关注态 / 关注分组 ================= */
+// 真实实现：详情页取 `/x/relation?fid=<mid>` 的 attribute 判关注态（0 未关注 / 2 已关注 / 6 互关），
+// 分组名从 `/x/relation/tags` + `/x/relation/tag?tagid=` 反查；关注走 `/x/relation/modify`
+// （act=1 关注 / act=2 取关，tagid 指定分组，且必须带 csrf=bili_jct）。
+// 注意：按「UP 下标」存，不是按视频下标 —— 同一个 UP 的多条视频必须共享同一份关注态。
+const followState = {};
+UPS.forEach((u, k) => { followState[k] = { following: true, group: u.g }; });
+
+function groupNameOf(gid){
+  const g = gid ? GROUP_BY_ID[gid] : null;
+  return g ? g.name : '默认分组';
+}
+function followLabel(k){
+  return followState[k].following ? '已关注 <i class="caret">▾</i>' : '+ 关注';
+}
+function followMeta(k){
+  const s = followState[k];
+  return s.following ? '已关注 · 分组「' + groupNameOf(s.group) + '」' : '未关注 · 关注后可归到分组';
+}
+
+let followTarget = null;   // 当前在弹层里操作的 UP 下标
+let followPick = '';       // 弹层里暂选的分组 id（'' = 默认分组）
+
+// 关注 / 取关会改分组人数：顶部 tab 的角标、我的页的关注数都跟着变。
+// 只动计数不动首页池子 —— 原型里的投稿是写死数据，真机由下一轮拉取自然生效。
+function adjustGroupCount(gid, delta){
+  if (gid && GROUP_BY_ID[gid]) GROUP_BY_ID[gid].cnt = Math.max(0, GROUP_BY_ID[gid].cnt + delta);
+  GROUP_BY_ID.all.cnt = Math.max(0, GROUP_BY_ID.all.cnt + delta);
+  const acc = accounts.find(a => a.mid === activeMid);
+  if (acc) acc.follows = Math.max(0, acc.follows + delta);
+  renderChips();
+  if (state.view === 'profile') renderMe();
+}
+
+function renderFollowGroups(){
+  // 选项 = 真实分组（沿用顶部 tab 的顺序）+ 默认分组；「全部关注」是聚合视图，不能作为归类
+  const ids = groupOrder.filter(id => id !== 'all');
+  const opts = ids.map(id => ({ id, name: GROUP_BY_ID[id].name, cnt: GROUP_BY_ID[id].cnt }));
+  opts.push({ id:'', name:'默认分组', cnt:null });
+
+  $('#followGroupList').innerHTML = opts.map(o => `
+    <div class="qrow ${o.id === followPick ? 'on' : ''}" data-g="${o.id}">
+      <div class="qn">${esc(o.name)}</div>
+      <div class="qs">${o.cnt === null ? '不细分' : o.cnt + ' 位'}</div>
+      <div class="qchk">✓</div>
+    </div>`).join('');
+
+  $$('#followGroupList .qrow').forEach(row => row.onclick = () => {
+    followPick = row.dataset.g;
+    renderFollowGroups();
+  });
+}
+
+function renderFollowFoot(){
+  const following = followState[followTarget].following;
+  const foot = $('#followFoot');
+  foot.innerHTML = following
+    ? `<button class="btn ghost" style="flex:1;color:#FF7A8A;border-color:rgba(255,122,138,.28)" id="btnUnfollow">取消关注</button>
+       <button class="btn" style="flex:1.4" id="btnFollowSave">保存分组</button>`
+    : `<button class="btn ghost" style="flex:1" id="btnFollowCancel">取消</button>
+       <button class="btn" style="flex:1.4" id="btnFollowSave">关注</button>`;
+
+  const cancel = $('#btnFollowCancel'); if (cancel) cancel.onclick = closeSheets;
+  const un = $('#btnUnfollow'); if (un) un.onclick = doUnfollow;
+  $('#btnFollowSave').onclick = doFollowSave;
+}
+
+function openFollowSheet(k){
+  followTarget = k;
+  const s = followState[k];
+  // 未关注时默认预选：上次呆的分组 → 当前首页 tab 的分组 → 默认分组
+  followPick = s.group || (state.group !== 'all' ? state.group : '');
+  $('#followTitle').textContent = s.following ? '关注分组' : '关注到分组';
+  $('#followDesc').textContent = s.following
+    ? '换分组只改归类，不会掉关注；取消关注在左下角。'
+    : '关注后，TA 的新投稿会出现在首页的这个分组里。';
+  renderFollowGroups();
+  renderFollowFoot();
+  openSheet('sheetFollow');
+}
+
+// 关注态变了只刷新详情页那一行，不整页重绘：否则滚动位置会被拽回顶部
+function refreshFollowUI(){
+  const v = VIDEOS[detailIndex];
+  const k = v ? v.up : 0;
+  const btn = $('#btnFollow');
+  if (!btn) return;
+  btn.classList.toggle('done', followState[k].following);
+  btn.innerHTML = followLabel(k);
+  const meta = $('#upMeta');
+  if (meta) meta.textContent = '32.5 万粉丝 · ' + followMeta(k);
+}
+
+function doFollowSave(){
+  const k = followTarget, s = followState[k], name = UPS[k].name;
+  if (!s.following){
+    s.following = true;
+    s.group = followPick;
+    adjustGroupCount(followPick, +1);
+    closeSheets();
+    toast('已关注「' + name + '」，归到「' + groupNameOf(followPick) + '」');
+  } else if (followPick !== s.group){
+    const from = s.group, to = followPick;
+    adjustGroupCount(from, -1);
+    adjustGroupCount(to, +1);
+    s.group = to;
+    closeSheets();
+    toast('已把「' + name + '」移到「' + groupNameOf(to) + '」');
+  } else {
+    closeSheets();
+    toast('分组没有变化');
+  }
+  refreshFollowUI();
+}
+
+function doUnfollow(){
+  const k = followTarget, s = followState[k], name = UPS[k].name;
+  s.following = false;
+  // s.group 保留原分组：再点「+ 关注」时能一键回到原位
+  adjustGroupCount(s.group, -1);
+  closeSheets();
+  toast('已取消关注「' + name + '」');
+  refreshFollowUI();
+}
+
+/* ================= 播放器状态 ================= */
+// 进度按视频 id 存；进详情页有记录就续播，距片尾 3 秒内视为看完并清记录（口径与 App 一致）。
+const progress = {};
+const watched = new Set();      // 打开过详情即算「已看」，首页卡片打角标
+let playbackRate = 1;           // 倍速跨视频记住
+const RATES = [0.5, 0.75, 1, 1.25, 1.5, 2];
+
+let player = { id:null, dur:0, elapsed:0, playing:false, timer:null };
+
+function parseDur(str){
+  const p = String(str).split(':').map(Number).reverse();
+  return (p[0] || 0) + (p[1] || 0) * 60 + (p[2] || 0) * 3600;
+}
+function fmtTime(sec){
+  const total = Math.max(0, Math.floor(sec));
+  const h = Math.floor(total / 3600), m = Math.floor((total % 3600) / 60), t = total % 60;
+  const pad = n => String(n).padStart(2, '0');
+  return h ? h + ':' + pad(m) + ':' + pad(t) : pad(m) + ':' + pad(t);
+}
+function rateLabel(r){ return (r === 1 ? '1' : String(r)) + 'x'; }
+
+// 只在「离开这一条」时落盘：换视频、返回、切页都先调一次
+function saveProgress(){
+  if (player.id === null || !player.dur) return;
+  if (player.elapsed >= player.dur - 3) delete progress[player.id];
+  else if (player.elapsed >= 3) progress[player.id] = player.elapsed;
+}
+function stopClock(){
+  if (player.timer){ clearInterval(player.timer); player.timer = null; }
+}
+function startClock(){
+  stopClock();
+  player.timer = setInterval(() => {
+    if (!player.playing) return;
+    player.elapsed = Math.min(player.dur, player.elapsed + playbackRate);
+    if (player.elapsed >= player.dur){
+      player.playing = false;
+      saveProgress();
+      toast('播放完毕 · 进度记录已清除');
+    }
+    renderPlayer();
+  }, 1000);
+}
+function renderPlayer(){
+  const fill = $('#pbarFill'), time = $('#pTime'), st = $('#pState'), pin = $('#btnPlay');
+  if (!fill) return;
+  fill.style.width = (player.dur ? Math.min(100, player.elapsed / player.dur * 100) : 0) + '%';
+  if (time) time.textContent = fmtTime(player.elapsed) + ' / ' + fmtTime(player.dur);
+  if (st) st.textContent = player.playing ? '❚❚ 播放中' : '▶ 已暂停';
+  if (pin) pin.textContent = player.playing ? '❚❚' : '▶';
+}
+function seekBy(delta){
+  player.elapsed = Math.max(0, Math.min(player.dur - 0.5, player.elapsed + delta));
+  renderPlayer();
+}
+function togglePlay(){
+  player.playing = !player.playing;
+  renderPlayer();
+}
+
+function renderRateList(){
+  $('#rateList').innerHTML = RATES.map(r => `
+    <div class="qrow ${Math.abs(r - playbackRate) < 0.01 ? 'on' : ''}" data-rate="${r}">
+      <div class="qn">${rateLabel(r)}${r === 1 ? '<span class="qtag">默认</span>' : ''}</div>
+      <div class="qs">${r < 1 ? '慢放' : (r > 1 ? '快进' : '原速')}</div>
+      <div class="qchk">✓</div>
+    </div>`).join('');
+  $$('#rateList .qrow').forEach(row => row.onclick = () => {
+    playbackRate = Number(row.dataset.rate);
+    const btn = $('#btnRate'); if (btn) btn.textContent = rateLabel(playbackRate);
+    closeSheets();
+    toast('播放速度 ' + rateLabel(playbackRate) + ' · 跨视频记住');
+  });
+}
+function openRateSheet(){ renderRateList(); openSheet('sheetRate'); }
+
+// 全屏：真机是原生把 WebView 移进横屏容器；原型把播放器整块挪进满屏层来模拟
+let fsActive = false;
+function setFullscreen(on){
+  const card = $('#playerCard'), layer = $('#fsLayer');
+  if (!card || !layer) return;
+  fsActive = !!on;
+  if (on){
+    layer.appendChild(card);
+    layer.classList.add('on');
+  } else {
+    const host = $('#playerHost');
+    if (host) host.appendChild(card);
+    layer.classList.remove('on');
+  }
+}
+
 /* ================= 详情 ================= */
 let detailIndex = 0;
 
 function openDetail(i){
+  // 离开上一条前先落盘，否则进度会跟着下一条视频一起被覆盖
+  if (player.id !== null){
+    saveProgress();
+    stopClock();
+    if (fsActive) setFullscreen(false);
+  }
+
   detailIndex = i;
   const v = VIDEOS[i] || VIDEOS[0];
   const up = UPS[v.up];
-  const rels = VIDEOS.filter((x,k) => k !== i).slice(0,3);
+  const fi = v.up;                       // 关注态按 UP 存
+  const rels = VIDEOS.filter((x, k) => k !== i).slice(0, 4);
+
+  watched.add(v.id);                     // 打开详情就算「已看」，与能否离线无关
+  player = { id: v.id, dur: parseDur(v.dur), elapsed: progress[v.id] || 0, playing: false, timer: null };
 
   $('#detailScroll').innerHTML = `
     <div class="hero">
@@ -1479,17 +1912,30 @@ function openDetail(i){
         <div class="up-ava" style="background:linear-gradient(140deg,${up.c},${up.c2})">${initials(up.name)}</div>
         <div class="up-info">
           <div class="n">${esc(up.name)}</div>
-          <div class="f">32.5 万粉丝 · 已关注</div>
+          <div class="f" id="upMeta">32.5 万粉丝 · ${followMeta(fi)}</div>
         </div>
-        <button class="follow done" id="btnFollow">已关注</button>
+        <button class="follow ${followState[fi].following ? 'done' : ''}" id="btnFollow">${followLabel(fi)}</button>
       </div>
 
-      <div class="player">
-        <div style="position:absolute;inset:0;background:linear-gradient(140deg,#15171F,#0E0F14)"></div>
-        <div class="tex" style="position:absolute;inset:0;opacity:.5"></div>
-        <div class="pin">▶</div>
-        <div class="hook"><span>官方播放器 · WebView</span><span>1080P · 登录态生效</span></div>
+      <div class="player-host" id="playerHost">
+        <div class="player" id="playerCard">
+          <div style="position:absolute;inset:0;background:linear-gradient(140deg,#15171F,#0E0F14)"></div>
+          <div class="tex" style="position:absolute;inset:0;opacity:.5"></div>
+          <div class="pin" id="btnPlay">▶</div>
+          <button class="seek left" id="btnRew" title="后退 10 秒">−10s</button>
+          <button class="seek right" id="btnFwd" title="前进 10 秒">+10s</button>
+          <button class="fsbtn" id="btnFull" title="全屏">⛶</button>
+          <button class="qbtn" id="btnQuality" title="选择清晰度"><span id="qNow">${curQuality().short}</span><i>▾</i></button>
+          <div class="pbar"><i id="pbarFill"></i></div>
+          <div class="pfoot">
+            <span id="pState">▶ 已暂停</span>
+            <span id="pTime">00:00 / 00:00</span>
+            <span class="sp"></span>
+            <button class="mbtn" id="btnRate" title="播放速度">${rateLabel(playbackRate)}</button>
+          </div>
+        </div>
       </div>
+      <div class="pnote" id="qHint">官方播放器 · WebView · 清晰度 ${curQuality().name} · 登录态生效</div>
 
       <div class="blocks">
         <div class="info-card">
@@ -1502,7 +1948,7 @@ function openDetail(i){
         </div>
       </div>
 
-      <div class="sec-title">TA 的其他视频</div>
+      <div class="sec-title">相关推荐</div>
       ${rels.map(r => {
         const ru = UPS[r.up];
         return `<div class="rel" data-jump="${VIDEOS.indexOf(r)}">
@@ -1513,17 +1959,27 @@ function openDetail(i){
           </div>
           <div style="flex:1;min-width:0;padding-top:2px">
             <div class="t">${esc(r.t)}</div>
-            <div class="m">${esc(ru.name)} · ${r.views}</div>
+            <div class="m">${esc(ru.name)} · ${r.views} 播放 · ${r.dur}</div>
           </div>
         </div>`;
       }).join('')}
     </div>`;
 
   $$('.rel[data-jump]').forEach(el => el.onclick = () => openDetail(Number(el.dataset.jump)));
-  const f = $('#btnFollow');
-  if (f) f.onclick = () => { f.classList.toggle('done'); f.textContent = f.classList.contains('done') ? '已关注' : '+ 关注'; };
+  const bind = (sel, fn) => { const el = $(sel); if (el) el.onclick = fn; };
+  bind('#btnFollow', () => openFollowSheet(fi));
+  bind('#btnQuality', openQualitySheet);
+  bind('#btnPlay', togglePlay);
+  bind('#btnRew', () => seekBy(-10));
+  bind('#btnFwd', () => seekBy(10));
+  bind('#btnFull', () => setFullscreen(true));
+  bind('#btnRate', openRateSheet);
+
+  renderPlayer();
+  startClock();
 
   showView('detail');
+  if (player.elapsed >= 5) toast('已从 ' + fmtTime(player.elapsed) + ' 继续播放');
 }
 
 /* ================= 追番 ================= */
@@ -2379,21 +2835,53 @@ $('#chips').addEventListener('click', e => {
   $('#feedScroll').scrollTop = 0;
 });
 
-$('#btnRefresh').onclick = () => {
+// 刷新 = 在现有列表上插新内容：不打散、不重置分页（真机是下拉手势，这里用顶部 ↻ 触发）
+let nextVideoId = VIDEOS.length;
+const FRESH_TITLES = [
+  '刚更新：15 分钟跟读，这句连读终于听清了',
+  '新投稿：把 th 音念对，只要改一个舌位',
+  '新投稿：这段 BBC 我精听了 5 遍，笔记在这',
+  '刚更新：面试自我介绍，这 3 句最容易被追问'
+];
+
+function makeFreshItem(){
+  const pool = videosOf(state.group);
+  const base = (pool.length ? pool : VIDEOS)[Math.floor(Math.random() * (pool.length || VIDEOS.length))];
+  const id = nextVideoId++;
+  const mins = 2 + Math.floor(Math.random() * 25);
+  return {
+    id,
+    t: FRESH_TITLES[id % FRESH_TITLES.length],
+    up: base.up,
+    ratio: 0.8 + Math.random() * 0.55,
+    dur: String(6 + Math.floor(Math.random() * 10)) + ':' + String(10 + Math.floor(Math.random() * 49)),
+    views: '刚刚',
+    h: mins / 60,
+    cat: base.cat,
+    pub: Date.now() - mins * 60 * 1000
+  };
+}
+
+function refreshFeed(){
   if (state.feed === 'guest'){ openSheet('sheetLogin'); return; }
-  const pool = $('#feedInner');
-  pool.style.transition = 'opacity .18s';
-  pool.style.opacity = '0';
+  const inner = $('#feedInner');
+  const scroll = $('#feedScroll');
+  const keep = scroll.scrollTop;
+  inner.style.transition = 'opacity .18s';
+  inner.style.opacity = '.35';
   setTimeout(() => {
+    const added = 2 + Math.floor(Math.random() * 2);      // 2~3 条新内容
+    for (let k = 0; k < added; k += 1) VIDEOS.unshift(makeFreshItem());
+    // 已加载的分页保留：池子头部多了 N 条，shown 同步 +N，原本能看到的条数一条不少
+    state.shown += added;
     state.feed = 'normal';
-    state.shown = PAGE;
-    // 打散
-    VIDEOS.sort(() => Math.random() - 0.5);
     renderFeed();
-    pool.style.opacity = '1';
-    toast('已补 6 位 UP 主 · 重排完成');
-  }, 190);
-};
+    inner.style.opacity = '1';
+    scroll.scrollTop = Math.min(keep, scroll.scrollHeight);
+    toast('已刷新 · 新增 ' + added + ' 条，已加载的 ' + (state.shown - added) + ' 条保留');
+  }, 320);
+}
+$('#btnRefresh').onclick = refreshFeed;
 
 // 触底续页：先把底部文案切成「加载中」，再静默追加，避免整页重排把滚动位置顶回去
 function loadMoreIfNeeded(){
@@ -2454,12 +2942,18 @@ $('#btnFakeLogin').onclick = () => {
   }, 1200);
 };
 
-$('#btnBack').onclick = () => showView('feed');
+$('#btnBack').onclick = () => {
+  saveProgress();
+  stopClock();
+  if (fsActive) setFullscreen(false);
+  showView('feed');
+};
 $('#btnMore').onclick = () => toast('不感兴趣 · 屏蔽该 UP · 稍后看');
 $('#btnOpenBili').onclick = () => toast('将调起 B 站 App 打开该视频');
 $('#btnTrack').onclick = () => openQuickAdd(detailIndex);
 $('#btnLike').onclick = () => toast('已点赞（需 bili_jct 签名，MVP 暂不做写操作）');
 
+$('#btnExitFull').onclick = () => setFullscreen(false);
 $$('.tab').forEach(t => t.onclick = () => showView(t.dataset.tab));
 
 $$('[data-state]').forEach(b => b.onclick = () => {
@@ -2490,6 +2984,22 @@ $('#resetPage').onclick = () => {
   toast('已回到第 1 页（12 条）');
 };
 $('#jumpTrack').onclick = () => { openDetail(0); openQuickAdd(0); };
+$('#jumpDetail').onclick = () => openDetail(0);
+$('#jumpDetail2').onclick = () => openDetail(0);
+$('#demoRefresh').onclick = () => { showView('feed'); setTimeout(refreshFeed, 120); };
+$('#demoSeen').onclick = () => {
+  // 演示「已看」：先开详情再返回，首页那张卡片就会带上角标
+  openDetail(0);
+  setTimeout(() => {
+    saveProgress();
+    stopClock();
+    if (fsActive) setFullscreen(false);
+    showView('feed');
+    toast('已打开过详情 · 回首页看「已看」角标');
+  }, 700);
+};
+$('#jumpQuality').onclick = () => { openDetail(0); setTimeout(openQualitySheet, 220); };
+
 $('#toggleAuto').onclick = () => {
   animeAuto = !animeAuto;
   $('#toggleAuto').classList.toggle('active', animeAuto);
@@ -2520,6 +3030,23 @@ renderCache();
 // 直接用 index.html#anime / #link / #track 打开对应演示，方便分享某一张界面
 if (location.hash === '#anime') showView('anime');
 if (location.hash === '#cache') showView('cache');
+if (location.hash === '#detail') openDetail(0);
+if (location.hash === '#quality'){
+  openDetail(0);
+  setTimeout(openQualitySheet, 220);
+}
+if (location.hash === '#follow'){
+  openDetail(0);
+  setTimeout(() => openFollowSheet(0), 220);
+}
+if (location.hash === '#rate'){
+  openDetail(0);
+  setTimeout(openRateSheet, 220);
+}
+if (location.hash === '#full'){
+  openDetail(0);
+  setTimeout(() => setFullscreen(true), 260);
+}
 if (location.hash === '#link'){
   showView('anime');
   openLinkSheet(ANIME.find(a => a.id === 'a2'));

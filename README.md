@@ -157,7 +157,8 @@ FavouriteBilibili/
     ├── Assets.xcassets/
     └── Info.plist
 
-prototype/                             # 交互原型（当前 v0.4；旧版本存档在 prototype/dist/）
+prototype/                             # 交互原型（当前 v0.7；旧版本存档在 prototype/dist/）
+doc/PROGRESS.md                        # 进度口径：需求 × 原型 × App 三栏对照
 ```
 
 ## 使用方法

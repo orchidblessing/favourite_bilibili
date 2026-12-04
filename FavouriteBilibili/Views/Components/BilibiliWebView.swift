@@ -261,7 +261,9 @@ enum BiliCookieBridge {
             let group = DispatchGroup()
             for cookie in targets {
                 group.enter()
-                cookieStore.deleteCookie(cookie) { group.leave() }
+                // Swift 里这个方法是 `delete(_:completionHandler:)`；
+                // `deleteCookie(_:)` 是 ObjC 选择子的旧名字，Swift 3 就废弃了，新 SDK 直接报错。
+                cookieStore.delete(cookie) { group.leave() }
             }
             group.notify(queue: .main) { callback.fire() }
         }

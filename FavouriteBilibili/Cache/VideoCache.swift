@@ -39,8 +39,10 @@ struct CachedVideo: Codable, Identifiable {
 /// 设计要点：
 /// - **按视频（bvid）存，不按分组存**：这样切分组、切账号都不会互相踩掉对方的缓存，
 ///   关注流的分页只负责「从缓存池里切页」，不再顺手删别人的条目。
+/// - **按账号分文件**（v1.5.0）：「已看」角标与详情缓存都挂在条目上，共用一份文件会造成
+///   跨账号串味 —— 切到 B 账号能看到 A 看过的视频、A 抓下来的简介。
 /// - **打开过才落条目**：列表本身由 `FollowFeedService` 的 feed-cache 管，
-///   这里只记你真正点进去看过的视频，卡片上的「已缓存」才不至于满屏都是。
+///   这里只记你真正点进去看过的视频，卡片上的「已看」才不至于满屏都是。
 /// - **来源是集合**：清理「追番」不该误删你同时从关注流存的同一条视频。
 @MainActor
 final class VideoCache: ObservableObject {
@@ -52,20 +54,35 @@ final class VideoCache: ObservableObject {
     @Published private(set) var stats: CacheStats = .empty
 
     private var didLoad = false
+    /// 当前这份缓存属于哪个账号。切账号要换文件，见 `reloadForAccount(_:)`。
+    private var scopedMid: Int64?
 
-    private init() {}
+    private init() {
+        scopedMid = CredentialStore.shared.activeMid
+    }
 
     // MARK: - 存储位置
 
     /// `nonisolated`：落盘发生在后台队列里，不能要求主线程隔离。
-    nonisolated private static var fileURL: URL {
+    nonisolated private static var directory: URL {
         let manager = FileManager.default
         let base = manager.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
             .appendingPathComponent("FavouriteBilibili", isDirectory: true)
         if !manager.fileExists(atPath: base.path) {
             try? manager.createDirectory(at: base, withIntermediateDirectories: true)
         }
-        return base.appendingPathComponent("video-cache.json")
+        return base
+    }
+
+    /// 每个账号一份文件；未登录时是 `guest`。
+    nonisolated private static func fileURL(for mid: Int64?) -> URL {
+        let scope = mid.map { String($0) } ?? "guest"
+        return directory.appendingPathComponent("video-cache.\(scope).json")
+    }
+
+    /// v1.4.0 及之前的设备级文件，升级后按当前账号认领一次（见 `migrateLegacyFileIfNeeded`）。
+    nonisolated private static var legacyFileURL: URL {
+        directory.appendingPathComponent("video-cache.json")
     }
 
     private struct CacheFile: Codable {
@@ -78,10 +95,30 @@ final class VideoCache: ObservableObject {
     func loadIfNeeded() async {
         guard !didLoad else { return }
         didLoad = true
+        await loadFromDisk()
+    }
+
+    /// 切换 / 退出账号后换一份缓存文件。
+    ///
+    /// 由 `ContentView` 监听 `AuthStore.accountVersion` 调用：切账号是「换一个人在用这台手机」，
+    /// 已看角标、详情缓存、缓存管理里的条数都该跟着换。
+    func reloadForAccount(_ mid: Int64?) async {
+        guard mid != scopedMid else { return }
+        scopedMid = mid
+        didLoad = true
+        entries = [:]
+        relatedCache.removeAll(keepingCapacity: true)
+        stats = .empty
+        await loadFromDisk()
+    }
+
+    private func loadFromDisk() async {
+        let url = Self.fileURL(for: scopedMid)
+        await Self.migrateLegacyFileIfNeeded(to: url)
 
         // 读盘 + 解码放到后台队列：上限 600 条、每条还带完整详情（含简介），
         // 主线程解一遍会有可感知的停顿，而这一步正好在冷启动链路上。
-        if let file = await Self.readFile(Self.fileURL) {
+        if let file = await Self.readFile(url) {
             // 用逐条写入而不是 uniqueKeysWithValues：文件损坏出现重复 bvid 时不会崩。
             var map: [String: CachedVideo] = [:]
             for entry in file.entries {
@@ -91,6 +128,28 @@ final class VideoCache: ObservableObject {
         }
         recalculateCounts()
         await refreshStats()
+    }
+
+    /// 升级迁移：旧的设备级文件「认领」给当前账号。
+    ///
+    /// 用 rename 而不是 copy：只留一份，别的账号也不会读到一个陈旧的副本。
+    nonisolated private static func migrateLegacyFileIfNeeded(to url: URL) async {
+        await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in
+            videoCacheIOQueue.async {
+                let manager = FileManager.default
+                guard !manager.fileExists(atPath: url.path),
+                      manager.fileExists(atPath: legacyFileURL.path) else {
+                    continuation.resume()
+                    return
+                }
+                do {
+                    try manager.moveItem(at: legacyFileURL, to: url)
+                } catch {
+                    SafeLog.info("视频缓存迁移失败：\(type(of: error))")
+                }
+                continuation.resume()
+            }
+        }
     }
 
     nonisolated private static func readFile(_ url: URL) async -> CacheFile? {
@@ -347,7 +406,7 @@ final class VideoCache: ObservableObject {
 
     func refreshStats() async {
         let imageBytes = await ImageDiskCache.shared.totalBytes()
-        let attributes = try? FileManager.default.attributesOfItem(atPath: Self.fileURL.path)
+        let attributes = try? FileManager.default.attributesOfItem(atPath: Self.fileURL(for: scopedMid).path)
         let size = (attributes ?? [:])[.size] as? NSNumber
         stats.imageBytes = imageBytes
         stats.metaBytes = size?.int64Value ?? 0
@@ -388,13 +447,14 @@ final class VideoCache: ObservableObject {
 
     private func schedulePersist() {
         let snapshot = Array(entries.values)
+        let url = Self.fileURL(for: scopedMid)
         videoCacheIOQueue.async {
             guard let data = try? JSONEncoder().encode(CacheFile(version: 1, entries: snapshot)) else {
                 SafeLog.info("视频缓存编码失败，本次不落盘")
                 return
             }
             do {
-                try data.write(to: Self.fileURL, options: .atomic)
+                try data.write(to: url, options: .atomic)
             } catch {
                 SafeLog.info("视频缓存写入失败：\(type(of: error))")
             }

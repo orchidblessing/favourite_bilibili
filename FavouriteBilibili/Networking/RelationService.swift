@@ -218,6 +218,8 @@ actor RelationService {
     private func mapError(code: Int, message: String?) -> Error {
         switch code {
         case -101:
+            // 写接口报未登录：广播出去让 AuthStore 复核，别让用户对着「已关注」的假状态反复点。
+            SessionExpiry.note(RelationError.needLogin)
             return RelationError.needLogin
         case -352, -412, -403:
             enterRiskCooldown()

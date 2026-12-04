@@ -46,14 +46,31 @@ struct FollowGroup: Identifiable, Equatable {
 ///
 /// 顺序本身来自 `GroupOrderSheet` 的拖动，这里只负责存 / 取，
 /// 以及冷启动时算出默认落位的分组 id。
+///
+/// **按账号分开存**（v1.5.0）：`tagid` 是账号级的，而顺序以前是全局一份 ——
+/// 切账号后 tab 顺序按上一个账号的 id 排，对不上就退回接口顺序，用户设的默认页也跟着丢。
 enum FeedGroupOrder {
-    static let key = "feed.groupOrder.v1"
+    /// v1.4.0 及之前的全局 key。只读不写：升级上来第一次打开还能沿用这份顺序。
+    static let legacyKey = "feed.groupOrder.v1"
+
+    static func key(for mid: Int64?) -> String {
+        "feed.groupOrder.\(mid.map { String($0) } ?? "guest").v1"
+    }
+
+    private static var scopedKey: String {
+        key(for: CredentialStore.shared.activeMid)
+    }
 
     /// 保存下来的分组 id 顺序（可能含当前账号已不存在的 id，用之前要过滤）。
+    ///
+    /// 本账号没存过就退回旧的全局顺序：升级后第一次打开不至于把默认页丢掉；
+    /// 一旦保存过，就只认本账号这一份，别的账号的顺序不会再串过来。
     static var savedIds: [Int64] {
-        (UserDefaults.standard.string(forKey: key) ?? "")
-            .split(separator: ",")
-            .compactMap { Int64($0) }
+        let defaults = UserDefaults.standard
+        if let text = defaults.string(forKey: scopedKey) {
+            return parse(text)
+        }
+        return parse(defaults.string(forKey: legacyKey) ?? "")
     }
 
     /// 冷启动默认进入的分组：排序第一位；没保存过顺序时退回「全部关注」。
@@ -62,7 +79,11 @@ enum FeedGroupOrder {
     }
 
     static func save(_ ids: [Int64]) {
-        UserDefaults.standard.set(ids.map(String.init).joined(separator: ","), forKey: key)
+        UserDefaults.standard.set(ids.map(String.init).joined(separator: ","), forKey: scopedKey)
+    }
+
+    private static func parse(_ text: String) -> [Int64] {
+        text.split(separator: ",").compactMap { Int64($0) }
     }
 }
 

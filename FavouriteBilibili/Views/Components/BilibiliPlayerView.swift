@@ -913,11 +913,22 @@ final class PlayerController: ObservableObject {
 ///
 /// 只存 bvid → 秒数，不存任何账号或内容信息；上限几百条，超量直接重置，
 /// 这点数据不值得做一套 LRU。看完（距片尾 3 秒内）就删掉，下次从头播。
+///
+/// **按账号分开存**（v1.5.0）：以前是一份设备级记录，切到另一个账号会从上一个账号的
+/// 进度续播 —— 同一个 bvid 在两个人身上完全是两段观看，进度不该互相抄。
 enum PlaybackProgress {
-    private static let key = "playback.progress.v1"
+    /// v1.4.0 及之前的设备级 key，只在升级后第一次读取时被「认领」一次，然后就删掉。
+    private static let legacyKey = "playback.progress.v1"
     private static let maxEntries = 300
     /// 小于这个秒数不值得记，从头播反而更合理。
     private static let minSeconds: Double = 5
+    private static var didMigrateLegacy = false
+
+    /// 当前账号的存储 key；未登录时用 `guest`，登录后自然落到另一个 key。
+    private static var scopedKey: String {
+        let scope = CredentialStore.shared.activeMid.map { String($0) } ?? "guest"
+        return "playback.progress.\(scope).v1"
+    }
 
     static func position(for bvid: String) -> Double {
         guard !bvid.isEmpty, let value = load()[bvid], value.isFinite, value >= minSeconds else {
@@ -939,11 +950,12 @@ enum PlaybackProgress {
                 map = [bvid: seconds]
             }
         }
-        UserDefaults.standard.set(map, forKey: key)
+        UserDefaults.standard.set(map, forKey: scopedKey)
     }
 
     private static func load() -> [String: Double] {
-        guard let raw = UserDefaults.standard.dictionary(forKey: key) else { return [:] }
+        migrateLegacyIfNeeded()
+        guard let raw = UserDefaults.standard.dictionary(forKey: scopedKey) else { return [:] }
         var map: [String: Double] = [:]
         for (bvid, value) in raw {
             if let seconds = value as? Double, seconds.isFinite {
@@ -951,6 +963,22 @@ enum PlaybackProgress {
             }
         }
         return map
+    }
+
+    /// 升级迁移：旧的设备级进度按「当前登录的账号」认领一次。
+    ///
+    /// 认领完就删旧 key —— 留着的话下一个账号登录时又会把它抄一遍，
+    /// 等于把「跨账号串进度」这个 bug 换成延迟发作的版本。
+    private static func migrateLegacyIfNeeded() {
+        guard !didMigrateLegacy else { return }
+        didMigrateLegacy = true
+
+        let defaults = UserDefaults.standard
+        guard let legacy = defaults.dictionary(forKey: legacyKey) else { return }
+        if defaults.dictionary(forKey: scopedKey) == nil {
+            defaults.set(legacy, forKey: scopedKey)
+        }
+        defaults.removeObject(forKey: legacyKey)
     }
 }
 

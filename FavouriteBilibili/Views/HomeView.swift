@@ -775,7 +775,9 @@ final class FollowFeedViewModel: ObservableObject {
         if let feedError = error as? FeedError {
             switch feedError {
             case .needLogin:
-                return "登录状态已失效，请重新登录。"
+                // 真失效的话账号已经被清掉、首页回到未登录引导了，这句话看不到；
+                // 能看到它说明 nav 复核下来还登录着（多半是一次偶发的 -101），别吓唬人去重登。
+                return "这一轮请求被要求重新登录，稍后刷新试试；一直这样再重新登录。"
             case .emptyGroup:
                 return "这个分组里还没取到投稿。"
             case .blocked:
@@ -785,7 +787,7 @@ final class FollowFeedViewModel: ObservableObject {
             }
         }
         if let apiError = error as? APIError, apiError.indicatesSessionExpired {
-            return "登录状态已失效，请重新登录。"
+            return "这一轮请求被要求重新登录，稍后刷新试试；一直这样再重新登录。"
         }
         return error.localizedDescription
     }

@@ -120,7 +120,11 @@ actor FollowFeedService {
         }
 
         let nav = try await navRequest()
-        guard nav.isLogin else { throw FeedError.needLogin }
+        guard nav.isLogin else {
+            // nav 明确说未登录：本地登录态已经不成立了，广播出去让它同步清掉这个账号。
+            SessionExpiry.note(FeedError.needLogin)
+            throw FeedError.needLogin
+        }
 
         guard let url = url("/x/relation/tags") else { throw APIError.invalidURL }
         let tags: [RelationTagPayload] = try await get(url, as: [RelationTagPayload].self)
@@ -587,7 +591,10 @@ actor FollowFeedService {
 
         do {
             let nav = try await navRequest()
-            guard nav.isLogin else { throw FeedError.needLogin }
+            guard nav.isLogin else {
+                SessionExpiry.note(FeedError.needLogin)
+                throw FeedError.needLogin
+            }
             networkUnavailable = false
         } catch let error as FeedError {
             // 登录失效必须让用户知道，不能拿缓存糊过去。
@@ -821,6 +828,7 @@ actor FollowFeedService {
             let error = APIError.api(code: envelope.code, message: envelope.message ?? "")
             // 风控错误码：进入静默期，别让后面排队的人继续撞。
             if isRiskControl(error) { enterRiskCooldown() }
+            SessionExpiry.note(error)
             throw error
         }
         guard let payload = envelope.data else {

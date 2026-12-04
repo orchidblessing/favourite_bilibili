@@ -1,3 +1,4 @@
+import Combine
 import Foundation
 
 /// 登录态 / 多账号的唯一来源。
@@ -20,8 +21,15 @@ final class AuthStore: ObservableObject {
 
     private let store = CredentialStore.shared
 
+    /// 请求侧报「未登录 / -101」的订阅。只做复核，不直接改状态。
+    private var sessionExpiryObserver: AnyCancellable?
+    /// 上一次复核 nav 的时间。并发请求会同时报 -101，没有这道闸门就会连着打好几个 nav。
+    private var lastSessionCheckAt = Date.distantPast
+    private let sessionCheckCooldown: TimeInterval = 8
+
     init() {
         syncFromStore()
+        observeSessionExpiry()
         if isSignedIn {
             Task { await refreshProfile() }
         }
@@ -100,6 +108,31 @@ final class AuthStore: ObservableObject {
         bumpVersion()
     }
 
+    // MARK: - 会话失效
+
+    /// 会话中途失效的出口。
+    ///
+    /// 背景：cookie 过期后首页只会报一句「登录状态已失效」，而 `isSignedIn` 还是 true ——
+    /// 「我的」页仍是已登录、不出现登录按钮，用户只能绕「切换账号 → 添加账号」才能重新登录。
+    ///
+    /// 现在的链路：请求侧（`SessionExpiry.note`）广播 → 这里去复核一次 `nav` → nav 说未登录
+    /// 就清掉**这一个**账号，`accountVersion` 一变，首页自动回到未登录引导。
+    private func observeSessionExpiry() {
+        sessionExpiryObserver = NotificationCenter.default
+            .publisher(for: .sessionExpiredDetected)
+            .receive(on: DispatchQueue.main)
+            .sink { [weak self] _ in
+                self?.revalidateSessionIfNeeded()
+            }
+    }
+
+    private func revalidateSessionIfNeeded() {
+        guard isSignedIn, activeMid != nil else { return }
+        guard Date().timeIntervalSince(lastSessionCheckAt) >= sessionCheckCooldown else { return }
+        lastSessionCheckAt = Date()
+        Task { await refreshProfile() }
+    }
+
     // MARK: - 账号信息
 
     /// 拉一次 `nav`，确认当前凭证仍然有效并同步昵称 / 头像 / 等级。
@@ -127,17 +160,28 @@ final class AuthStore: ObservableObject {
                 }
             } else {
                 // nav 明确说未登录：这份凭证已经失效，只清这一个账号。
-                store.remove(mid)
-                await MainActor.run {
-                    self.syncFromStore()
-                    self.isRefreshing = false
-                    self.bumpVersion()
-                }
+                invalidate(mid)
             }
         } catch {
             SafeLog.error(error)
+            // nav 自己就报 -101 / 未登录：结论和 `isLogin == false` 一样，不能当网络失败放过 ——
+            // 否则账号会一直卡在「本地算登录、服务端不认」的状态里，永远没有出口。
+            if SessionExpiry.matches(error) {
+                invalidate(mid)
+                return
+            }
             // 网络失败不代表凭证失效，保留本地状态。
             await MainActor.run { self.isRefreshing = false }
+        }
+    }
+
+    /// 清掉一个已经失效的账号：凭证、元数据、界面状态一起走，必要时自动切到下一个账号。
+    private func invalidate(_ mid: Int64) {
+        store.remove(mid)
+        DispatchQueue.main.async {
+            self.syncFromStore()
+            self.isRefreshing = false
+            self.accountVersion &+= 1
         }
     }
 

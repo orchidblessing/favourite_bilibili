@@ -32,7 +32,11 @@ final class APIClient {
         }
 
         guard envelope.code == 0 else {
-            throw APIError.api(code: envelope.code, message: envelope.message ?? "")
+            let error = APIError.api(code: envelope.code, message: envelope.message ?? "")
+            // -101：本地还以为登录着，服务端已经不认了。广播出去让 AuthStore 复核 nav，
+            // 否则用户会卡在「界面说已登录、请求全失败、又找不到登录按钮」的死角里。
+            SessionExpiry.note(error)
+            throw error
         }
         guard let payload = envelope.data else {
             throw APIError.emptyPayload

@@ -9,6 +9,7 @@ enum AppTab: Hashable {
 }
 
 struct ContentView: View {
+    @EnvironmentObject private var auth: AuthStore
     @State private var selectedTab: AppTab = .home
 
     /// 追番数据是跨 tab 的：首页 / 搜索点进详情页后也能直接加入追番，
@@ -48,6 +49,11 @@ struct ContentView: View {
             await VideoCache.shared.loadIfNeeded()
             // 启动时按保留策略清一次：追番 3 天、搜索 1 天默认开启，关注流永久。
             _ = await VideoCache.shared.applyPolicyIfNeeded()
+        }
+        .onChange(of: auth.accountVersion) { _ in
+            // 已看角标、详情缓存都按账号分文件：切账号 / 退出登录后换一份，
+            // 否则 B 账号会看到 A 的观看痕迹。
+            Task { await VideoCache.shared.reloadForAccount(auth.activeMid) }
         }
     }
 }

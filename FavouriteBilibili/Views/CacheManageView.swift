@@ -4,7 +4,8 @@ import UIKit
 /// 缓存管理：看占用、按来源清、按日期清、设保留策略。
 ///
 /// 这里能清的是两类数据：
-/// 1. **视频信息缓存**（`video-cache.json` + 封面图）—— 你打开过的视频，按来源 / 时间清；
+/// 1. **视频信息缓存**（`video-cache.<mid>.json` + 封面图）—— 你打开过的视频，按来源 / 时间清；
+///    按账号分文件（v1.5.0），这一页看到和清的只是当前账号那一份；
 /// 2. **关注流列表缓存**（`feed-cache.json`）—— 每位 UP 的投稿列表，清空后下次进首页会重新拉。
 struct CacheManageView: View {
     @EnvironmentObject private var cache: VideoCache

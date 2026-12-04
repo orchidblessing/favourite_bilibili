@@ -1,5 +1,44 @@
 import Foundation
 
+extension Notification.Name {
+    /// 任何请求发现「未登录 / 会话失效」时广播。
+    ///
+    /// 发广播的人只负责「报告症状」，不做判断：一次风控抖动、一个接口要求登录，
+    /// 都会被报成未登录，直接清账号太粗暴。到底这份凭证还能不能用，由 `AuthStore`
+    /// 拿 `nav` 复核后定论。
+    static let sessionExpiredDetected = Notification.Name("FavouriteBilibili.sessionExpiredDetected")
+}
+
+/// 「这个错误是不是在说凭证失效」的统一判定。
+///
+/// 三条链路各有自己的错误类型：`APIError`（-101）、`FeedError.needLogin`、
+/// `RelationError.needLogin`。界面文案、账号清理、播放页 Cookie 必须按同一口径处理，
+/// 所以判定收在这一处，别在每个 catch 里各写一套。
+enum SessionExpiry {
+    static func matches(_ error: Error) -> Bool {
+        if let apiError = error as? APIError {
+            return apiError.indicatesSessionExpired
+        }
+        if case .needLogin? = (error as? FeedError) {
+            return true
+        }
+        if case .needLogin? = (error as? RelationError) {
+            return true
+        }
+        return false
+    }
+
+    /// 命中就广播一次，交给 `AuthStore` 复核。没命中什么都不做。
+    ///
+    /// 广播放到主队列：调用方多半在 async actor / 后台回调里，而订阅方要改 `@Published`。
+    static func note(_ error: Error) {
+        guard matches(error) else { return }
+        DispatchQueue.main.async {
+            NotificationCenter.default.post(name: .sessionExpiredDetected, object: nil)
+        }
+    }
+}
+
 /// 网络层错误。
 /// 注意：`api(message:)` 中的 message 来自服务端返回体，不含本地凭证；
 /// 其余分支不携带任何请求细节，避免凭证随日志外泄。

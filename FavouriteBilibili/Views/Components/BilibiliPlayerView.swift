@@ -1096,90 +1096,21 @@ extension BilibiliPlayerView {
             let needsReset = installedMid != nil && installedMid != activeMid
             installedMid = activeMid
 
+            let store = webView.configuration.websiteDataStore
+
             guard let mid = activeMid else {
-                // 退出登录：清干净，按匿名加载（清空仓是幂等的，没登录过也安全）。
-                writeCookies([], reset: true) { [weak self] in self?.flushPendingLoad() }
+                // 退出登录：清干净，按匿名加载（清空是幂等的，没登录过也安全）。
+                BiliCookieBridge.install([], into: store, reset: true) { [weak self] in
+                    self?.flushPendingLoad()
+                }
                 return
             }
 
-            let pairs = CredentialStore.shared.cookiePairs(for: mid)
-                // 播放页不做写操作，用不到 CSRF —— 少给一条就少一份暴露面。
-                .filter { $0.name != "bili_jct" }
+            // 播放页不做写操作，用不到 CSRF —— 少给一条就少一份暴露面。
+            let pairs = CredentialStore.shared.cookiePairs(for: mid).filter { $0.name != "bili_jct" }
 
-            writeCookies(pairs, reset: needsReset) { [weak self] in
+            BiliCookieBridge.install(pairs, into: store, reset: needsReset) { [weak self] in
                 self?.flushPendingLoad()
-            }
-        }
-
-        /// 需要清旧 Cookie 时先清再写；不需要就直接写。完成后回调（主线程）。
-        private func writeCookies(
-            _ pairs: [(name: String, value: String)],
-            reset: Bool = false,
-            completion: @escaping () -> Void
-        ) {
-            if reset {
-                removeCookies { [weak self] in
-                    self?.writeCookieValues(pairs, completion: completion)
-                }
-                return
-            }
-            writeCookieValues(pairs, completion: completion)
-        }
-
-        private func writeCookieValues(
-            _ pairs: [(name: String, value: String)],
-            completion: @escaping () -> Void
-        ) {
-            guard !pairs.isEmpty else {
-                completion()
-                return
-            }
-
-            let store = webView.configuration.websiteDataStore.httpCookieStore
-            let expires = Date().addingTimeInterval(7 * 24 * 3600)
-            let group = DispatchGroup()
-
-            for pair in pairs {
-                let properties: [HTTPCookiePropertyKey: Any] = [
-                    .name: pair.name,
-                    .value: pair.value,
-                    .domain: ".bilibili.com",
-                    .path: "/",
-                    .secure: "TRUE",
-                    .expires: expires
-                ]
-                guard let cookie = HTTPCookie(properties: properties) else {
-                    // 值里有 HTTPCookie 不认的字符时会走到这里。静默跳过会让人以为「登录了但没生效」，
-                    // 所以留一条脱敏日志（只记 Cookie 名，不记值）。
-                    SafeLog.info("播放页 Cookie 构造失败：\(pair.name)")
-                    continue
-                }
-                group.enter()
-                store.setCookie(cookie) { group.leave() }
-            }
-
-            group.notify(queue: .main, execute: completion)
-
-            // 兜底：Cookie 仓万一没回调（极少数情况下会挂住），别把播放一起卡死。
-            // 到点就照常加载，匿名起播也总比一直转圈强。
-            DispatchQueue.main.asyncAfter(deadline: .now() + 2, execute: completion)
-        }
-
-        /// 只清 bilibili.com 的 Cookie，别碰别的站点（这个仓是给播放页专用的）。
-        private func removeCookies(completion: @escaping () -> Void) {
-            let store = webView.configuration.websiteDataStore.httpCookieStore
-            store.getAllCookies { cookies in
-                let targets = cookies.filter { $0.domain.contains("bilibili.com") }
-                guard !targets.isEmpty else {
-                    DispatchQueue.main.async(execute: completion)
-                    return
-                }
-                let group = DispatchGroup()
-                for cookie in targets {
-                    group.enter()
-                    store.deleteCookie(cookie) { group.leave() }
-                }
-                group.notify(queue: .main, execute: completion)
             }
         }
 

@@ -41,8 +41,7 @@ struct AnimeLinkSheet: View {
             }
         }
         .sheet(item: $browserTarget) { target in
-            SafariView(url: target.url)
-                .ignoresSafeArea()
+            InAppBrowser(url: target.url)
         }
         .sheet(item: $videoTarget) { target in
             NavigationStack {
@@ -230,7 +229,7 @@ struct AnimeLinkSheet: View {
 
     // MARK: - 动作
 
-    /// B 站视频页在弹层里直接进站内详情页，外站才用 Safari。
+    /// B 站视频页在弹层里直接进站内详情页；其它页面走应用内浏览器（B 站域名带登录态）。
     private func open(_ item: AnimeItem) {
         guard !item.url.isEmpty else {
             feedback = "还没有填链接"

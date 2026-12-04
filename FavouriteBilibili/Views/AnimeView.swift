@@ -52,8 +52,7 @@ struct AnimeView: View {
                     .environmentObject(store)
             }
             .sheet(item: $browserTarget) { target in
-                SafariView(url: target.url)
-                    .ignoresSafeArea()
+                InAppBrowser(url: target.url)
             }
             .confirmationDialog(
                 pendingDelete.map { "删除「\($0.title)」？" } ?? "删除这部番？",
@@ -394,7 +393,7 @@ struct AnimeView: View {
     // MARK: - 动作
 
     /// B 站视频页（BV / av / b23 短链）走应用内详情页，和首页关注流同一条播放链路；
-    /// 只有外站链接才用应用内 Safari。
+    /// 番剧 `ep` / `ss` 这类页面走带登录态的应用内浏览器（大会员番剧要凭证）；外站才用系统 Safari。
     private func open(_ item: AnimeItem) {
         guard !item.url.isEmpty else {
             showToast("这条番还没有填链接")

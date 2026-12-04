@@ -1,3 +1,4 @@
+import Combine
 import SwiftUI
 import UIKit
 import WebKit
@@ -10,7 +11,9 @@ import WebKit
 /// 官方移动播放页（`mbplayer.html`）有几处与原生客户端不一致的行为，这里用注入脚本补齐：
 /// 1. 播放器把 `<video>` 的 `onclick` 直接接到 `PAGE_CLICK -> videoToggle()`，也就是
 ///    「点一下画面就切播放/暂停」，没有单击/双击之分。注入脚本在捕获阶段接管这个点击，
-///    还原成原生客户端的语义：单击切控件显隐、双击切播放状态。
+///    还原成原生客户端的语义：单击切控件显隐、双击切播放状态。播放器还在 `<video>` 上挂了
+///    `ontouchstart`（播放中控件栏收起时 `preventDefault` 并自己亮控件栏），那一下
+///    `preventDefault` 会把随后的 click 一起取消，所以同一个位置也要在捕获阶段挡掉它。
 /// 2. WebView 拿不到横向滑动手势（滚动被关、事件被播放器接管），无法左右滑动切进度。
 ///    注入脚本在画面中部左右两侧各浮一个「−10s / +10s」圆钮，不挤占底部控件栏，
 ///    直接调播放器的 seek 补齐；显隐跟随播放器的 `ctrlHide`，点一下才出现、闲置后一起淡出。
@@ -83,7 +86,9 @@ struct BilibiliPlayerView: UIViewRepresentable {
       if (window.__fbPlayerBridge) { return; }
       window.__fbPlayerBridge = true;
 
-      var tapWindow = 250;
+      // 双击判定窗口。取 300ms 对齐 iOS 自己的双击间隔：窗口太短时手稍慢一点，
+      // 第二下会落到窗口外，又变成「先亮控件栏、再收起」的闪一下。
+      var tapWindow = 300;
       var lastTapAt = 0;
       var lastFullscreen = null;
 
@@ -412,6 +417,58 @@ struct BilibiliPlayerView: UIViewRepresentable {
         }
       };
 
+      // MARK: - 暂停遮罩
+
+      // 播放页暂停时会盖一层 `.gsl-poster`：整面黑底 + 模糊封面，正中是 54px 的
+      // `.icon-preview`（就是那块「小电视」）。另外播放器在 `waiting` 时会挂出
+      // `.gsl-buffer`（居中 40px 的电视加载图），暂停打断了 `waiting` 却等不到 `playing`，
+      // 这层会一直留在画面上。两种都是「暂停时盖住内容」的装饰层，一起藏掉。
+      //
+      // 只隐藏、不拆节点：这些元素上挂着官方自己的事件（点海报恢复播放），拆了容易把播放弄坏。
+      // 另外必须等「真的播过一次」才隐藏 —— 页面是 autoplay=0 打开的，起播前那张海报
+      // 是唯一的播放入口，提前藏掉就没法起播了。
+      var pauseArtHidden = false;
+      var hasPlayed = false;
+
+      function injectPauseArtStyle() {
+        if (document.getElementById('__fbPauseArtFix')) { return; }
+        var style = document.createElement('style');
+        style.id = '__fbPauseArtFix';
+        var selectors = [
+          '.gsl-poster', '.gsl-pause', '.gsl-cover', '.gsl-state-wrap', '.gsl-buffer',
+          '.bpx-player-state-wrap', '.bpx-player-state-pause',
+          '.bpx-player-cover', '.bpx-player-poster',
+          '.bilibili-player-video-btn-start', '.bilibili-player-video-pause-wrap',
+          '.bilibili-player-video-state', '.bilibili-player-video-poster',
+          '#poster-area', '.nano-poster-view',
+          '[class*="video-btn-start"]', '[class*="state-pause"]'
+        ];
+        style.textContent = selectors.map(function (item) {
+          return 'html.fb-pause-art-hidden ' + item;
+        }).join(',') + '{display:none!important}';
+        var parent = document.head || document.documentElement;
+        if (parent) { parent.appendChild(style); }
+      }
+
+      function updatePauseArt() {
+        var video = activeVideo();
+        var hide = false;
+        if (video) {
+          var paused = false;
+          try { paused = !!video.paused; } catch (error) {}
+          var ended = false;
+          try { ended = !!video.ended; } catch (error) {}
+          if (!paused) { hasPlayed = true; }
+          hide = hasPlayed && paused && !ended;
+        }
+        if (hide === pauseArtHidden) { return; }
+        pauseArtHidden = hide;
+        var root = document.documentElement;
+        if (!root || !root.classList) { return; }
+        if (hide) { root.classList.add('fb-pause-art-hidden'); }
+        else { root.classList.remove('fb-pause-art-hidden'); }
+      }
+
       // MARK: - 清晰度
 
       // 官方 embed 播放器没有对外暴露「切清晰度」的稳定接口：能播哪些档位是服务端按
@@ -433,8 +490,35 @@ struct BilibiliPlayerView: UIViewRepresentable {
       var qualityTriedFor = 0;      // 这一页已经试过的档位，避免反复弹菜单
       var qualityAttempts = 0;
       var qualityBusy = false;
+      var qualityTarget = 0;        // 本轮正在尝试的档位
+      var qualityBefore = 0;        // 本轮开始前的实际档位，用来看「到底变没变」
+      var qualityClickRow = false;  // 重试时改成点「行」而不是行里的文字
+      var qualityVerifyToken = 0;   // 回读校验的序号，换目标后旧循环自动作废
       var lastQualityQn = 0;
       var qualityAfterPlay = false;
+
+      function later(fn, ms) { return window.setTimeout(fn, ms); }
+
+      // 控件栏闲置 3 秒会自己收起来，收起状态下点上面的按钮不生效。
+      function showControls() {
+        var instance = player();
+        if (!instance || !instance.store || typeof instance.store.emit !== 'function') { return; }
+        try { instance.store.emit('ctrl_show'); } catch (error) {}
+      }
+
+      function tap(node) {
+        if (!node) { return false; }
+        try { node.click(); return true; } catch (error) { return false; }
+      }
+
+      // 面板里的节点可能是「存在但藏着」的模板副本，点这种节点等于没点。
+      function isShown(node) {
+        if (!node) { return false; }
+        if (node.offsetParent !== null) { return true; }
+        // position:fixed 的元素 offsetParent 也是 null，用尺寸兜底。
+        var rect = node.getBoundingClientRect ? node.getBoundingClientRect() : null;
+        return !!rect && rect.width > 1 && rect.height > 1;
+      }
 
       // 把控件上的文字（"720P" / "1080P+" / "1080P 高码率"）折算成 qn。
       // 刻意不用正则：这段代码在 Swift 多行字符串里，反斜杠会被 Swift 先吃掉一层。
@@ -452,13 +536,31 @@ struct BilibiliPlayerView: UIViewRepresentable {
 
       // 控件栏里的清晰度入口。优先认皮肤自带类名；认不到再按「文字像 720P / 1080P / 自动 / 清晰度」兜底，
       // 只在小范围（控件栏）里找，不去全页乱点。
+      // 只返回「看得见」的那个：控件栏收起 / 播放器重建时，页面里常常留着几个藏起来的旧节点，
+      // 点它们不会触发任何事 —— 之前「偶尔切不动」有一半是点在这种节点上。
+      var qualityTriggerSelectors = [
+        '.bpx-player-ctrl-quality', '.gsl-quality', '.bilibili-player-video-quality',
+        '[class*="ctrl-quality"]', '[class*="quality-btn"]'
+      ];
+
       function qualityTrigger() {
-        var known = document.querySelector('.bpx-player-ctrl-quality, .gsl-quality, [class*="ctrl-quality"], [class*="quality-btn"]');
-        if (known) { return known; }
+        for (var s = 0; s < qualityTriggerSelectors.length; s += 1) {
+          var found = document.querySelectorAll(qualityTriggerSelectors[s]);
+          for (var f = 0; f < found.length; f += 1) {
+            var node = found[f];
+            if (!isShown(node)) { continue; }
+            // 面板容器也带 "ctrl-quality" 字样，别把它当成入口。
+            if (node.querySelector && node.querySelector('[class*="menu"], [class*="panel"], li[data-value]')) { continue; }
+            return node;
+          }
+        }
+
         var scopes = document.querySelectorAll('.gsl-control, .bpx-player-control-bottom, .bpx-player-control-wrap, [class*="control-bar"], [class*="control-bottom"]');
-        for (var s = 0; s < scopes.length; s += 1) {
-          var nodes = scopes[s].querySelectorAll('div, span, li, button');
+        for (var s2 = 0; s2 < scopes.length; s2 += 1) {
+          if (!isShown(scopes[s2])) { continue; }
+          var nodes = scopes[s2].querySelectorAll('div, span, li, button');
           for (var i = 0; i < nodes.length; i += 1) {
+            if (!isShown(nodes[i])) { continue; }
             var value = String(nodes[i].textContent || '');
             if (value.length > 8) { continue; }
             if (qualityFromText(value) > 0 || value.indexOf('自动') >= 0 || value.indexOf('清晰度') >= 0) { return nodes[i]; }
@@ -467,32 +569,79 @@ struct BilibiliPlayerView: UIViewRepresentable {
         return null;
       }
 
+      // 展开着的清晰度面板。找不到 = 面板没开（或被关掉了）。
+      function qualityPanel() {
+        var list = document.querySelectorAll('[class*="quality-panel"], [class*="quality-list"], [class*="quality-menu"], [class*="ctrl-quality-menu"]');
+        for (var i = 0; i < list.length; i += 1) {
+          if (isShown(list[i])) { return list[i]; }
+        }
+        return null;
+      }
+
+      // 节点的档位：先看数据属性（最可靠），再退回文案。
+      function qnOf(node) {
+        if (!node || !node.getAttribute) { return 0; }
+        var attrs = ['data-value', 'data-qn', 'data-quality'];
+        for (var i = 0; i < attrs.length; i += 1) {
+          var raw = node.getAttribute(attrs[i]);
+          var parsed = Number(raw);
+          if (raw !== null && raw !== '' && isFinite(parsed) && parsed > 0) { return parsed; }
+        }
+        return qualityFromText(node.textContent);
+      }
+
       // 面板里目标档的那一行。同一档位往往有多个节点命中（行、行里的文字、包了一层的容器），
       // 取**层级最深**的那个：容器上点一下等于没选，而末级节点点下去事件会冒泡到行的处理函数。
       function qualityOption(target, trigger) {
-        var scopes = document.querySelectorAll('[class*="quality-panel"], [class*="quality-list"], [class*="ctrl-quality"], [class*="gsl-quality"]');
-        var nodes = [];
-        var collect = function (root) {
-          var list = root.querySelectorAll('li, div, span, button');
-          for (var i = 0; i < list.length; i += 1) { nodes.push(list[i]); }
-        };
-        for (var s = 0; s < scopes.length; s += 1) { collect(scopes[s]); }
-        if (!nodes.length) { collect(document.body); }
+        var scopes = [];
+        var panel = qualityPanel();
+        if (panel) { scopes.push(panel); }
+        if (!scopes.length) {
+          var guessed = document.querySelectorAll('[class*="quality-panel"], [class*="quality-list"], [class*="quality-menu"], [class*="ctrl-quality-menu"]');
+          for (var g = 0; g < guessed.length; g += 1) { scopes.push(guessed[g]); }
+        }
+        if (!scopes.length) { scopes.push(document.body); }
 
         var best = null;
         var bestDepth = -1;
-        for (var i = 0; i < nodes.length; i += 1) {
-          var node = nodes[i];
-          if (node === trigger) { continue; }
-          var value = String(node.textContent || '');
-          if (value.length > 20) { continue; }
-          if (qualityFromText(value) !== target) { continue; }
-          var depth = 0;
-          var walker = node;
-          while (walker.parentNode) { depth += 1; walker = walker.parentNode; }
-          if (depth > bestDepth) { best = node; bestDepth = depth; }
+        for (var s = 0; s < scopes.length; s += 1) {
+          var nodes = scopes[s].querySelectorAll('li, div, span, button, a');
+          for (var i = 0; i < nodes.length; i += 1) {
+            var node = nodes[i];
+            if (node === trigger) { continue; }
+            if (!isShown(node)) { continue; }
+            var value = String(node.textContent || '');
+            if (value.length > 20) { continue; }
+            if (qnOf(node) !== target) { continue; }
+            var depth = 0;
+            var walker = node;
+            while (walker.parentNode) { depth += 1; walker = walker.parentNode; }
+            if (depth > bestDepth) { best = node; bestDepth = depth; }
+          }
         }
         return best;
+      }
+
+      // 从命中节点往上找「行」：有的皮肤把选中逻辑挂在 li / [data-value] 上，
+      // 点行里的文字反而不触发。
+      function qualityRowFor(node) {
+        var walker = node;
+        while (walker && walker !== document.body) {
+          if (walker.tagName === 'LI' || walker.hasAttribute('data-value') || walker.hasAttribute('data-qn')) { return walker; }
+          walker = walker.parentElement;
+        }
+        return node;
+      }
+
+      // 面板是异步插进来的：与其固定等一个 340ms，不如轮询到目标行出现为止。
+      function waitForOption(target, trigger, timeout, done) {
+        var deadline = Date.now() + timeout;
+        (function poll() {
+          var option = qualityOption(target, trigger);
+          if (option) { done(option); return; }
+          if (Date.now() >= deadline) { done(null); return; }
+          later(poll, 160);
+        })();
       }
 
       function qualityInternal(target) {
@@ -520,7 +669,7 @@ struct BilibiliPlayerView: UIViewRepresentable {
           }
         }
         var trigger = qualityTrigger();
-        if (trigger) { return qualityFromText(trigger.textContent); }
+        if (trigger) { return qnOf(trigger); }
         return 0;
       }
 
@@ -534,49 +683,123 @@ struct BilibiliPlayerView: UIViewRepresentable {
 
       function retryQuality() {
         if (desiredQuality <= 0) { return; }
-        // 试两轮还不行就认了：视频源本身没有这一档，再点下去只会来回弹菜单。
-        if (qualityAttempts >= 2) {
-          post({ type: 'qualityFailed', qn: desiredQuality });
+        // 三轮都点不到目标档就停手。但「停手」不等于「宣布失败」：
+        // 只有确实读到了另一个档位，才敢说没切成；读不到（页面结构变了）就不吭声，
+        // 让用户自己去官方菜单核对 —— 误报一次失败比不报更让人困惑。
+        if (qualityAttempts >= 3) {
+          var actual = readQuality();
+          if (actual > 0 && actual !== desiredQuality) {
+            post({ type: 'qualityFailed', qn: desiredQuality });
+          }
           return;
         }
         qualityAttempts += 1;
-        window.setTimeout(attemptQuality, 1500);
+        // 从第二轮起改成点「行」：有的皮肤选中逻辑挂在 li / [data-value] 上。
+        qualityClickRow = qualityAttempts >= 2;
+        later(attemptQuality, 500 + qualityAttempts * 350);
       }
 
+      // 点完不等于切成功，所以「点」和「验」分成两步：
+      //   attemptQuality 只负责把目标档点下去；verifyQuality 轮询回读实际档位来收尾。
       function attemptQuality() {
         if (desiredQuality <= 0 || qualityBusy) { return; }
-        if (qualityInternal(desiredQuality)) {
-          window.setTimeout(function () { reportQuality(true); }, 1200);
+        if (!activeVideo()) { return; }
+
+        qualityBusy = true;
+        qualityVerifyToken += 1;   // 让上一轮还没跑完的回读循环作废
+        qualityTarget = desiredQuality;
+        qualityBefore = readQuality();
+
+        // ① 少数版本挂了 player.setQuality 之类的内部方法，能调通就不用点菜单。
+        if (qualityInternal(qualityTarget)) {
+          qualityBusy = false;
+          verifyQuality(900);
           return;
         }
 
-        var trigger = qualityTrigger();
-        if (!trigger) { retryQuality(); return; }
+        // ② 先让控件栏亮起来。收起状态下这个按钮不吃点击，之前是喊完立刻点，
+        //    控件栏还在动画里，点击落在不可点的元素上 —— 表现就是「偶尔切不动」。
+        showControls();
+        later(function () {
+          // 面板已经开着（上一次没关干净）：直接选，别再点一下把它关掉。
+          if (qualityPanel()) { pickQuality(qualityTrigger()); return; }
 
-        qualityBusy = true;
-        var instance = player();
-        if (instance && instance.store && typeof instance.store.emit === 'function') {
-          // 控件栏闲置 3 秒会自己收起来，收起状态下点它的按钮不生效，先喊一声。
-          try { instance.store.emit('ctrl_show'); } catch (error) {}
-        }
-        try { trigger.click(); } catch (error) { qualityBusy = false; retryQuality(); return; }
+          var trigger = qualityTrigger();
+          if (!trigger) { qualityBusy = false; retryQuality(); return; }
+          tap(trigger);
 
-        // 面板是异步插进来的，等一拍再找目标行。
-        window.setTimeout(function () {
-          var option = qualityOption(desiredQuality, trigger);
-          if (option) {
-            try { option.click(); } catch (error) {}
-          } else {
+          // 等一拍确认面板开没开；没开说明这次点击被动画或遮罩吃掉了，再点一次。
+          later(function () {
+            if (qualityPanel()) { pickQuality(trigger); return; }
+            var again = qualityTrigger() || trigger;
+            tap(again);
+            later(function () {
+              if (!qualityPanel()) { qualityBusy = false; retryQuality(); return; }
+              pickQuality(again);
+            }, 300);
+          }, 240);
+        }, 260);
+      }
+
+      function pickQuality(trigger) {
+        var target = qualityTarget;
+        waitForOption(target, trigger, 1400, function (option) {
+          if (!option) {
             // 没找到目标行：把面板收回去，否则播放器会停在一个打开的空面板上。
-            try { trigger.click(); } catch (error) {}
-          }
-          qualityBusy = false;
-          if (option) {
-            window.setTimeout(function () { reportQuality(true); }, 1200);
-          } else {
+            if (trigger && qualityPanel()) { tap(trigger); }
+            qualityBusy = false;
             retryQuality();
+            return;
           }
-        }, 340);
+          tap(qualityClickRow ? qualityRowFor(option) : option);
+          qualityBusy = false;
+          verifyQuality(700);
+        });
+      }
+
+      // 回读校验。三种结局分开处理，别把「权限回落」误报成「切换失败」：
+      //   · 读到目标档            → 成功
+      //   · 读到别的档（和点之前不同）→ 官方按权限回落，照实上报，不算失败
+      //   · 还是原档 / 读不到     → 重试；读不到时不作断言
+      function verifyQuality(delay) {
+        qualityVerifyToken += 1;
+        var token = qualityVerifyToken;
+        var target = qualityTarget;
+        var before = qualityBefore;
+        var startAt = Date.now() + (delay || 0);
+        var deadline = startAt + 4000;
+
+        function finish(qn) {
+          if (token !== qualityVerifyToken) { return; }
+          qualityAttempts = 0;
+          qualityClickRow = false;
+          lastQualityQn = qn;
+          post({ type: 'quality', qn: qn });
+        }
+
+        (function tick() {
+          if (token !== qualityVerifyToken) { return; }
+          if (desiredQuality !== target) { return; }
+          var now = Date.now();
+          if (now < startAt) { later(tick, 200); return; }
+
+          var current = readQuality();
+          if (current === target) { finish(current); return; }
+          if (current > 0 && before > 0 && current !== before) { finish(current); return; }
+
+          if (now >= deadline) {
+            // 读不到实际档位：不弹失败，按钮上仍显示用户选的档。
+            if (current <= 0) { return; }
+            // 暂停状态下换源要等下一次起播才生效，这时候不能判失败。
+            var video = activeVideo();
+            var paused = false;
+            try { paused = !!(video && video.paused); } catch (error) {}
+            if (paused) { return; }
+            retryQuality();
+            return;
+          }
+          later(tick, 220);
+        })();
       }
 
       function applyQuality() {
@@ -595,6 +818,7 @@ struct BilibiliPlayerView: UIViewRepresentable {
 
         qualityTriedFor = desiredQuality;
         qualityAttempts = 0;
+        qualityClickRow = false;
         attemptQuality();
       }
 
@@ -607,6 +831,7 @@ struct BilibiliPlayerView: UIViewRepresentable {
         desiredQuality = value;
         qualityTriedFor = 0;
         qualityAttempts = 0;
+        qualityClickRow = false;
         applyQuality();
       };
 
@@ -616,6 +841,7 @@ struct BilibiliPlayerView: UIViewRepresentable {
         if (desiredQuality <= 0) { return; }
         qualityTriedFor = 0;
         qualityAttempts = 0;
+        qualityClickRow = false;
         applyQuality();
       };
 
@@ -628,6 +854,7 @@ struct BilibiliPlayerView: UIViewRepresentable {
         if (lastQualityQn !== 0) { return; }
         qualityTriedFor = 0;
         qualityAttempts = 0;
+        qualityClickRow = false;
         applyQuality();
       }
 
@@ -686,6 +913,12 @@ struct BilibiliPlayerView: UIViewRepresentable {
       document.addEventListener('playing', applyQualityAfterPlay, true);
       document.addEventListener('pause', function () { reportProgress(true); }, true);
       document.addEventListener('ended', function () { reportProgress(true); }, true);
+
+      // 暂停时那块居中的「小电视」：状态一变就跟着收 / 放（轮询里还有一次兜底）。
+      document.addEventListener('play', updatePauseArt, true);
+      document.addEventListener('playing', updatePauseArt, true);
+      document.addEventListener('pause', updatePauseArt, true);
+      document.addEventListener('ended', updatePauseArt, true);
       document.addEventListener('visibilitychange', function () {
         if (document.visibilityState === 'hidden') { reportProgress(true); }
       }, false);
@@ -693,8 +926,12 @@ struct BilibiliPlayerView: UIViewRepresentable {
 
       if (document.head) {
         injectLayoutFix();
+        injectPauseArtStyle();
       } else {
-        document.addEventListener('DOMContentLoaded', injectLayoutFix, { once: true });
+        document.addEventListener('DOMContentLoaded', function () {
+          injectLayoutFix();
+          injectPauseArtStyle();
+        }, { once: true });
       }
 
       if (document.readyState === 'loading') {
@@ -707,6 +944,19 @@ struct BilibiliPlayerView: UIViewRepresentable {
         window.setTimeout(nudgeLayout, 60);
       });
 
+      // 播放页给 `<video>` 挂了 ontouchstart：播放中且控件栏收着时它会 preventDefault（顺手
+      // 自己把控件栏点亮）。这一下 preventDefault 会连带取消随后合成的 click —— 于是双击的
+      // 第一下变成「亮控件栏」，第二下才被我们收到、按单击处理成「再收起」，用户看到的就是
+      // 控件栏闪一下而没有暂停。这里在捕获阶段先一步拦住它：不 preventDefault（保住 click），
+      // 只挡掉播放器自己的那个处理函数，让两下点击都完整落到下面的单击/双击判定里。
+      document.addEventListener('touchstart', function (event) {
+        var target = event.target;
+        if (!target || target.tagName !== 'VIDEO') { return; }
+        event.stopImmediatePropagation();
+      }, true);
+
+      var tapTimer = 0;
+
       document.addEventListener('click', function (event) {
         var target = event.target;
         if (!target || target.tagName !== 'VIDEO') { return; }
@@ -715,12 +965,15 @@ struct BilibiliPlayerView: UIViewRepresentable {
 
         var now = Date.now();
         if (lastTapAt !== 0 && now - lastTapAt <= tapWindow) {
+          // 确认是双击：把第一下挂着的「切控件栏」取消掉，直接切播放状态。
           lastTapAt = 0;
+          if (tapTimer) { window.clearTimeout(tapTimer); tapTimer = 0; }
           togglePlayback();
           return;
         }
         lastTapAt = now;
-        window.setTimeout(function () {
+        tapTimer = window.setTimeout(function () {
+          tapTimer = 0;
           if (lastTapAt !== now) { return; }
           lastTapAt = 0;
           toggleControls();
@@ -738,6 +991,8 @@ struct BilibiliPlayerView: UIViewRepresentable {
         // 倍速可能被播放器重置，续播要等 metadata，进度按节流上报。
         applyRate();
         applyStart();
+        // 暂停遮罩的显隐（事件兜不住的情况，例如播放器自己重建了 video）。
+        updatePauseArt();
         // 清晰度只在「换了目标档 / 换了视频」时试一次，成功或放弃都不再重复弹菜单；
         // 实际档位每轮读一次，权限不够被回落时界面能跟上。
         applyQuality();
@@ -1245,25 +1500,25 @@ extension BilibiliPlayerView {
                 return
             }
 
-            let controller = FullscreenPlayerViewController(webView: webView)
-            controller.modalPresentationStyle = .fullScreen
-            controller.modalTransitionStyle = .crossDissolve
-            controller.onClose = { [weak self] in
+            let fullscreen = FullscreenPlayerViewController(webView: webView, player: controller)
+            fullscreen.modalPresentationStyle = .fullScreen
+            fullscreen.modalTransitionStyle = .crossDissolve
+            fullscreen.onClose = { [weak self] in
                 self?.leaveFullscreen()
             }
 
             isFullscreen = true
             PlayerOrientationGate.isFullscreenActive = true
             // 先把 WebView 挂到全屏容器上再 present，避免 present 动画期间出现一段黑屏。
-            controller.loadViewIfNeeded()
-            fullscreenController = controller
+            fullscreen.loadViewIfNeeded()
+            fullscreenController = fullscreen
 
             // 已经 present 了别的页面时，从最上层继续 present，避免 "whose view is not in the window hierarchy"。
             let presenter = root.presentedViewController ?? root
             // 先喊一次：转场动画期间网页就已经拿到新尺寸了，早一点钉住能少一帧错位。
             // present 完成后再补一次，覆盖「动画结束才真正布局」的情况。
             syncNativeFullscreen(true)
-            presenter.present(controller, animated: true) { [weak self] in
+            presenter.present(fullscreen, animated: true) { [weak self] in
                 self?.syncNativeFullscreen(true)
             }
         }
@@ -1322,12 +1577,30 @@ extension BilibiliPlayerView {
 }
 
 /// 全屏播放容器：横屏呈现，把同一个 WebView 实例移进来，播放进度不中断。
+///
+/// 清晰度入口原先只挂在详情页的 SwiftUI 叠层上，进了全屏就整块被盖住 —— 想改档位得先退出全屏。
+/// 这里给全屏补一份原生入口（右上角胶囊 + 深色档位菜单），读写的仍是同一个 `PlayerController`：
+/// 两处选择一致，档位照旧跨视频记住，切档失败的提示也改由这一层弹。
 final class FullscreenPlayerViewController: UIViewController {
     private let webView: WKWebView
+    /// 清晰度通道。weak：控制器归详情页的 `@StateObject` 持有，全屏只是借用。
+    private weak var player: PlayerController?
     var onClose: (() -> Void)?
 
-    init(webView: WKWebView) {
+    private let closeButton = UIButton(type: .system)
+    private let qualityButton = FullscreenQualityButton()
+    private let qualityPanel = UIView()
+    private let qualityStack = UIStackView()
+    private let toastContainer = UIView()
+    private let toastLabel = UILabel()
+
+    private var dismissLayer: UIControl?
+    private var toastWorkItem: DispatchWorkItem?
+    private var cancellables: Set<AnyCancellable> = []
+
+    init(webView: WKWebView, player: PlayerController?) {
         self.webView = webView
+        self.player = player
         super.init(nibName: nil, bundle: nil)
     }
 
@@ -1344,12 +1617,42 @@ final class FullscreenPlayerViewController: UIViewController {
         super.viewDidLoad()
         view.backgroundColor = .black
 
+        installWebView()
+        installCloseButton()
+        installQualityButton()
+        installQualityPanel()
+        installToast()
+        bindPlayer()
+        refreshQuality()
+    }
+
+    override func viewWillLayoutSubviews() {
+        super.viewWillLayoutSubviews()
+        webView.frame = view.bounds
+    }
+
+    override func viewDidAppear(_ animated: Bool) {
+        super.viewDidAppear(animated)
+        setNeedsUpdateOfSupportedInterfaceOrientations()
+        guard let scene = view.window?.windowScene else { return }
+        scene.requestGeometryUpdate(.iOS(interfaceOrientations: .landscapeRight))
+    }
+
+    override func viewWillDisappear(_ animated: Bool) {
+        super.viewWillDisappear(animated)
+        hideQualityPanel()
+    }
+
+    // MARK: - 搭界面
+
+    private func installWebView() {
         webView.removeFromSuperview()
         webView.autoresizingMask = [.flexibleWidth, .flexibleHeight]
         webView.frame = view.bounds
         view.addSubview(webView)
+    }
 
-        let closeButton = UIButton(type: .system)
+    private func installCloseButton() {
         closeButton.setImage(UIImage(systemName: "xmark"), for: .normal)
         closeButton.tintColor = .white
         closeButton.accessibilityLabel = "退出全屏"
@@ -1367,20 +1670,335 @@ final class FullscreenPlayerViewController: UIViewController {
         ])
     }
 
-    override func viewWillLayoutSubviews() {
-        super.viewWillLayoutSubviews()
-        webView.frame = view.bounds
+    private func installQualityButton() {
+        qualityButton.translatesAutoresizingMaskIntoConstraints = false
+        qualityButton.addTarget(self, action: #selector(toggleQualityPanel), for: .touchUpInside)
+        view.addSubview(qualityButton)
+
+        NSLayoutConstraint.activate([
+            qualityButton.trailingAnchor.constraint(equalTo: view.safeAreaLayoutGuide.trailingAnchor, constant: -16),
+            qualityButton.topAnchor.constraint(equalTo: view.safeAreaLayoutGuide.topAnchor, constant: 16)
+        ])
     }
 
-    override func viewDidAppear(_ animated: Bool) {
-        super.viewDidAppear(animated)
-        setNeedsUpdateOfSupportedInterfaceOrientations()
-        guard let scene = view.window?.windowScene else { return }
-        scene.requestGeometryUpdate(.iOS(interfaceOrientations: .landscapeRight))
+    private func installQualityPanel() {
+        qualityPanel.backgroundColor = UIColor(white: 0.11, alpha: 0.97)
+        qualityPanel.layer.cornerRadius = 14
+        qualityPanel.layer.borderWidth = 1
+        qualityPanel.layer.borderColor = UIColor.white.withAlphaComponent(0.12).cgColor
+        qualityPanel.clipsToBounds = true
+        qualityPanel.alpha = 0
+        qualityPanel.isHidden = true
+        qualityPanel.translatesAutoresizingMaskIntoConstraints = false
+
+        qualityStack.axis = .vertical
+        qualityStack.spacing = 0
+        qualityStack.translatesAutoresizingMaskIntoConstraints = false
+        qualityPanel.addSubview(qualityStack)
+        view.addSubview(qualityPanel)
+
+        let bottom = qualityPanel.bottomAnchor.constraint(
+            lessThanOrEqualTo: view.safeAreaLayoutGuide.bottomAnchor, constant: -12
+        )
+        bottom.priority = .defaultHigh
+
+        NSLayoutConstraint.activate([
+            qualityPanel.trailingAnchor.constraint(equalTo: qualityButton.trailingAnchor),
+            qualityPanel.topAnchor.constraint(equalTo: qualityButton.bottomAnchor, constant: 8),
+            qualityPanel.widthAnchor.constraint(equalToConstant: 224),
+            bottom,
+            qualityStack.topAnchor.constraint(equalTo: qualityPanel.topAnchor, constant: 6),
+            qualityStack.leadingAnchor.constraint(equalTo: qualityPanel.leadingAnchor, constant: 6),
+            qualityStack.trailingAnchor.constraint(equalTo: qualityPanel.trailingAnchor, constant: -6),
+            qualityStack.bottomAnchor.constraint(equalTo: qualityPanel.bottomAnchor, constant: -6)
+        ])
+    }
+
+    private func installToast() {
+        toastContainer.backgroundColor = UIColor(white: 0.2, alpha: 0.92)
+        toastContainer.layer.cornerRadius = 13
+        toastContainer.alpha = 0
+        toastContainer.isHidden = true
+        toastContainer.isUserInteractionEnabled = false
+        toastContainer.translatesAutoresizingMaskIntoConstraints = false
+
+        toastLabel.font = .systemFont(ofSize: 12.5, weight: .medium)
+        toastLabel.textColor = .white
+        toastLabel.textAlignment = .center
+        toastLabel.numberOfLines = 0
+        toastLabel.translatesAutoresizingMaskIntoConstraints = false
+        toastContainer.addSubview(toastLabel)
+        view.addSubview(toastContainer)
+
+        NSLayoutConstraint.activate([
+            toastContainer.centerXAnchor.constraint(equalTo: view.centerXAnchor),
+            toastContainer.bottomAnchor.constraint(equalTo: view.safeAreaLayoutGuide.bottomAnchor, constant: -22),
+            toastContainer.widthAnchor.constraint(lessThanOrEqualTo: view.widthAnchor, multiplier: 0.8),
+            toastLabel.leadingAnchor.constraint(equalTo: toastContainer.leadingAnchor, constant: 14),
+            toastLabel.trailingAnchor.constraint(equalTo: toastContainer.trailingAnchor, constant: -14),
+            toastLabel.topAnchor.constraint(equalTo: toastContainer.topAnchor, constant: 8),
+            toastLabel.bottomAnchor.constraint(equalTo: toastContainer.bottomAnchor, constant: -8)
+        ])
+    }
+
+    // MARK: - 和控制器同步
+
+    private func bindPlayer() {
+        guard let player else { return }
+
+        // @Published 在 willSet 阶段发事件，所以要等一帧再读最新值（receive(on:) 就是干这个的）。
+        player.$quality
+            .receive(on: RunLoop.main)
+            .sink { [weak self] _ in self?.refreshQuality() }
+            .store(in: &cancellables)
+
+        player.$actualQuality
+            .receive(on: RunLoop.main)
+            .sink { [weak self] _ in self?.refreshQuality() }
+            .store(in: &cancellables)
+
+        // 切档失败的提示由这一层弹：详情页被全屏盖着，那边弹了也看不见，还会把通知清掉。
+        player.$qualityFailure
+            .receive(on: DispatchQueue.main)
+            .sink { [weak self] notice in
+                guard let self, let notice else { return }
+                self.showToast(notice)
+                self.player?.clearQualityFailure()
+            }
+            .store(in: &cancellables)
+    }
+
+    private func refreshQuality() {
+        // 没有控制器也把持久化的档位写上去：按钮上不能留个空白。
+        let shown = player?.actualQuality ?? player?.quality ?? PlayerQualityPreference.current
+        qualityButton.setTitle(shown.short)
+        qualityButton.accessibilityLabel = "播放清晰度，当前 \(shown.short)，点开可切换"
+        // 只有面板开着才重建行，省得每次档位刷新都白建一遍视图。
+        if dismissLayer != nil { rebuildQualityRows() }
+    }
+
+    private func rebuildQualityRows() {
+        for subview in qualityStack.arrangedSubviews {
+            qualityStack.removeArrangedSubview(subview)
+            subview.removeFromSuperview()
+        }
+        guard let player else { return }
+
+        for item in PlayerQuality.all {
+            let row = QualityRow(quality: item)
+            row.apply(
+                selected: item.qn == player.quality.qn,
+                playing: player.actualQuality?.qn == item.qn
+            )
+            row.addTarget(self, action: #selector(handleQualityRowTap(_:)), for: .touchUpInside)
+            qualityStack.addArrangedSubview(row)
+        }
+    }
+
+    // MARK: - 档位菜单
+
+    @objc private func toggleQualityPanel() {
+        if dismissLayer != nil { hideQualityPanel() } else { showQualityPanel() }
+    }
+
+    private func showQualityPanel() {
+        rebuildQualityRows()
+        guard dismissLayer == nil else { return }
+
+        // 面板外面铺一层透明的点击层：点空白处收起菜单，同时挡住误触画面。
+        let catcher = UIControl()
+        catcher.translatesAutoresizingMaskIntoConstraints = false
+        catcher.addTarget(self, action: #selector(hideQualityPanel), for: .touchUpInside)
+        view.insertSubview(catcher, belowSubview: qualityPanel)
+        NSLayoutConstraint.activate([
+            catcher.leadingAnchor.constraint(equalTo: view.leadingAnchor),
+            catcher.trailingAnchor.constraint(equalTo: view.trailingAnchor),
+            catcher.topAnchor.constraint(equalTo: view.topAnchor),
+            catcher.bottomAnchor.constraint(equalTo: view.bottomAnchor)
+        ])
+        dismissLayer = catcher
+
+        qualityPanel.isHidden = false
+        qualityPanel.transform = CGAffineTransform(translationX: 0, y: -6)
+        UIView.animate(withDuration: 0.16, delay: 0, options: [.curveEaseOut]) {
+            self.qualityPanel.alpha = 1
+            self.qualityPanel.transform = .identity
+        }
+        UIImpactFeedbackGenerator(style: .light).impactOccurred()
+    }
+
+    @objc private func hideQualityPanel() {
+        guard dismissLayer != nil else { return }
+        dismissLayer?.removeFromSuperview()
+        dismissLayer = nil
+        UIView.animate(withDuration: 0.14, animations: {
+            self.qualityPanel.alpha = 0
+        }, completion: { _ in
+            self.qualityPanel.isHidden = true
+        })
+    }
+
+    @objc private func handleQualityRowTap(_ sender: UIControl) {
+        guard let row = sender as? QualityRow else { return }
+        let item = row.quality
+        hideQualityPanel()
+        guard let player else { return }
+
+        if item.qn == player.quality.qn {
+            // 同一档再点一次 = 重新应用：档位被回落、或在官方控件里手动改过之后，
+            // 「再选一次」是最自然的纠正动作。
+            guard player.actualQuality?.qn != item.qn else { return }
+            player.retryQuality()
+            showToast("正在重新应用 \(item.name)")
+            return
+        }
+
+        player.setQuality(item)
+        showToast("正在切到 \(item.name)…")
+    }
+
+    // MARK: - 提示
+
+    private func showToast(_ text: String) {
+        toastLabel.text = text
+        toastContainer.isHidden = false
+        toastWorkItem?.cancel()
+        view.bringSubviewToFront(toastContainer)
+        UIView.animate(withDuration: 0.16) { self.toastContainer.alpha = 1 }
+
+        let item = DispatchWorkItem { [weak self] in
+            UIView.animate(withDuration: 0.2, animations: {
+                self?.toastContainer.alpha = 0
+            }, completion: { _ in
+                self?.toastContainer.isHidden = true
+            })
+        }
+        toastWorkItem = item
+        DispatchQueue.main.asyncAfter(deadline: .now() + 2.2, execute: item)
     }
 
     @objc private func handleClose() {
         onClose?()
+    }
+}
+
+/// 全屏右上角的清晰度胶囊：和播放器里的角标同款（深色半透明底 + 白字 + 小箭头）。
+private final class FullscreenQualityButton: UIControl {
+    private let label = UILabel()
+    private let chevron = UIImageView(image: UIImage(systemName: "chevron.down"))
+
+    init() {
+        super.init(frame: .zero)
+        backgroundColor = UIColor.black.withAlphaComponent(0.45)
+        layer.cornerRadius = 14
+        isAccessibilityElement = true
+        accessibilityTraits = .button
+
+        label.font = .monospacedDigitSystemFont(ofSize: 12, weight: .semibold)
+        label.textColor = .white
+
+        chevron.tintColor = UIColor.white.withAlphaComponent(0.7)
+        chevron.preferredSymbolConfiguration = UIImage.SymbolConfiguration(pointSize: 8, weight: .bold)
+        chevron.contentMode = .scaleAspectFit
+        chevron.setContentHuggingPriority(.required, for: .horizontal)
+
+        let stack = UIStackView(arrangedSubviews: [label, chevron])
+        stack.axis = .horizontal
+        stack.spacing = 4
+        stack.alignment = .center
+        stack.isUserInteractionEnabled = false
+        stack.translatesAutoresizingMaskIntoConstraints = false
+        addSubview(stack)
+
+        NSLayoutConstraint.activate([
+            stack.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 10),
+            stack.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -9),
+            stack.centerYAnchor.constraint(equalTo: centerYAnchor),
+            heightAnchor.constraint(equalToConstant: 28)
+        ])
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) {
+        fatalError("init(coder:) has not been implemented")
+    }
+
+    func setTitle(_ text: String) {
+        label.text = text
+    }
+
+    override var isHighlighted: Bool {
+        didSet { alpha = isHighlighted ? 0.65 : 1 }
+    }
+}
+
+/// 档位菜单的一行。用 `UIControl` 而不是 `UIButton`：这里要的是「行」的点击区，不是按钮样式。
+private final class QualityRow: UIControl {
+    let quality: PlayerQuality
+
+    private let nameLabel = UILabel()
+    private let noteLabel = UILabel()
+    private let checkView = UIImageView(image: UIImage(systemName: "checkmark"))
+
+    init(quality: PlayerQuality) {
+        self.quality = quality
+        super.init(frame: .zero)
+
+        nameLabel.text = quality.name
+        nameLabel.textColor = .white
+        nameLabel.font = .systemFont(ofSize: 13.5, weight: .medium)
+
+        noteLabel.text = quality.note
+        noteLabel.textColor = UIColor.white.withAlphaComponent(0.55)
+        noteLabel.font = .systemFont(ofSize: 10.5)
+
+        checkView.tintColor = UIColor(Theme.accent)
+        checkView.preferredSymbolConfiguration = UIImage.SymbolConfiguration(pointSize: 12, weight: .semibold)
+        checkView.contentMode = .scaleAspectFit
+        checkView.setContentHuggingPriority(.required, for: .horizontal)
+
+        let text = UIStackView(arrangedSubviews: [nameLabel, noteLabel])
+        text.axis = .vertical
+        text.spacing = 1
+
+        let row = UIStackView(arrangedSubviews: [text, checkView])
+        row.axis = .horizontal
+        row.alignment = .center
+        row.spacing = 8
+        row.isUserInteractionEnabled = false
+        row.translatesAutoresizingMaskIntoConstraints = false
+        addSubview(row)
+
+        NSLayoutConstraint.activate([
+            row.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 10),
+            row.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -10),
+            row.topAnchor.constraint(equalTo: topAnchor, constant: 7),
+            row.bottomAnchor.constraint(equalTo: bottomAnchor, constant: -7),
+            checkView.widthAnchor.constraint(equalToConstant: 15)
+        ])
+
+        isAccessibilityElement = true
+        accessibilityTraits = .button
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) {
+        fatalError("init(coder:) has not been implemented")
+    }
+
+    func apply(selected: Bool, playing: Bool) {
+        nameLabel.font = .systemFont(ofSize: 13.5, weight: selected ? .semibold : .medium)
+        checkView.isHidden = !selected
+        noteLabel.textColor = playing ? UIColor(Theme.accent) : UIColor.white.withAlphaComponent(0.55)
+        noteLabel.text = playing ? "\(quality.note) · 当前在播" : quality.note
+        accessibilityLabel = "\(quality.name)，\(quality.note)"
+        accessibilityValue = selected ? "已选" : nil
+    }
+
+    override var isHighlighted: Bool {
+        didSet {
+            backgroundColor = isHighlighted ? UIColor.white.withAlphaComponent(0.08) : .clear
+        }
     }
 }
 

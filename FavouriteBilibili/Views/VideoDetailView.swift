@@ -31,7 +31,10 @@ struct VideoDetailView: View {
     /// UP 的关注态。`nil` = 还没取到（加载中 / 未登录 / 失败）。
     @State private var relation: RelationState?
     @State private var relationError: String?
-    @State private var isRelationLoading = false
+    /// 这个页面压根不需要关注按钮（没登录）：加载中 / 失败才有占位可言。
+    @State private var relationUnavailable = false
+    /// 现在的关注态是按哪个账号取的：切账号后要整块重来，不能沿用上一个账号的「已关注」。
+    @State private var relationAccount: Int64?
     /// 账号里的关注分组，弹层单选要用；关注态拿到之后再懒加载。
     @State private var groups: [FollowGroup] = []
     @State private var isFollowSheetPresented = false
@@ -168,6 +171,9 @@ struct VideoDetailView: View {
         }
         .onChange(of: player.qualityFailure) { notice in
             guard let notice else { return }
+            // 全屏时这一页整个压在横屏容器后面：提示弹了也看不见，还会顺手清掉通知，
+            // 让真正可见的全屏容器收不到。全屏里的提示由 FullscreenPlayerViewController 自己弹。
+            guard !PlayerOrientationGate.isFullscreenActive else { return }
             showToast(notice)
             player.clearQualityFailure()
         }
@@ -478,33 +484,57 @@ struct VideoDetailView: View {
                     }
                 }
             }
-        } else if isRelationLoading {
-            ProgressView()
-                .controlSize(.small)
-                .frame(width: 52)
-                .accessibilityLabel("正在获取关注状态")
+        } else if relationUnavailable || (detail == nil && loadError != nil) {
+            // 没登录，或者详情都没回来（拿不到 mid，关注态本来就无从取起）：不占位。
+            EmptyView()
         } else if relationError != nil {
+            // 自动补了几轮还是没取到，只留一个安静的刷新入口。
+            // 不再写「重试」两个字：那是把失败摆在按钮的位置上，比加载慢更刺眼。
             Button {
                 guard let mid = detail?.owner.mid else { return }
                 Task { await loadRelation(mid: mid) }
             } label: {
-                followBadge(following: false, retry: true)
+                followRetryChip
             }
             .buttonStyle(.plain)
             .accessibilityLabel("关注状态没取到，点一下重试")
+        } else {
+            followPlaceholder
         }
     }
 
-    private func followBadge(following: Bool, retry: Bool = false) -> some View {
+    /// 关注态还在路上：摆一个和按钮同宽的占位，避免这行内容左右跳。
+    /// 用中性灰而不是主题色 —— 主色胶囊看着像「能点」，点了却没反应更糟。
+    private var followPlaceholder: some View {
+        HStack(spacing: 4) {
+            ProgressView()
+                .controlSize(.mini)
+            Text("关注")
+                .font(.system(size: 12.5, weight: .semibold))
+                .foregroundStyle(.secondary)
+        }
+        .padding(.horizontal, 12)
+        .padding(.vertical, 7)
+        .background(Capsule().fill(Color.secondary.opacity(0.12)))
+        .allowsHitTesting(false)
+        .accessibilityLabel("正在获取关注状态")
+    }
+
+    private var followRetryChip: some View {
+        Image(systemName: "arrow.clockwise")
+            .font(.system(size: 11, weight: .semibold))
+            .foregroundStyle(.secondary)
+            .frame(width: 34, height: 29)
+            .background(Capsule().fill(Color.secondary.opacity(0.1)))
+    }
+
+    private func followBadge(following: Bool) -> some View {
         HStack(spacing: 3) {
-            if retry {
-                Image(systemName: "arrow.clockwise")
-                    .font(.system(size: 10, weight: .semibold))
-            } else if following {
+            if following {
                 Image(systemName: "checkmark")
                     .font(.system(size: 10, weight: .semibold))
             }
-            Text(retry ? "重试" : (following ? "已关注" : "关注"))
+            Text(following ? "已关注" : "关注")
                 .font(.system(size: 12.5, weight: .semibold))
             if following {
                 Image(systemName: "chevron.down")
@@ -537,30 +567,66 @@ struct VideoDetailView: View {
         return "\(mid)-\(CredentialStore.shared.activeMid ?? 0)"
     }
 
+    /// 关注态取不到时的自动补取间隔：0.6s → 1.2s → 2.4s。
+    ///
+    /// 取不到的大多是瞬时故障（刚从后台回来、弱网切换）。这时候把按钮翻成「重试」，
+    /// 等于把一次网络抖动交给用户处理；先自己补三轮，按钮全程停在加载态。
+    private static let relationRetryDelays: [UInt64] = [600_000_000, 1_200_000_000, 2_400_000_000]
+
     @MainActor
     private func loadRelation(mid: Int64) async {
         guard CredentialStore.shared.activeMid != nil else {
             // 没登录就不显示关注按钮，也不报错：详情页本身不要求登录。
             relation = nil
             relationError = nil
+            relationUnavailable = true
             return
         }
 
-        isRelationLoading = true
-        defer { isRelationLoading = false }
+        relationUnavailable = false
+        relationError = nil
+        // 换了视频或换了账号：先把上一个 UP / 上一个账号的「已关注」清掉，
+        // 否则在新状态回来之前，这一行显示的是别人的关系。
+        let activeMid = CredentialStore.shared.activeMid
+        if relation?.mid != mid || relationAccount != activeMid {
+            relation = nil
+        }
+        relationAccount = activeMid
 
-        do {
-            let state = try await RelationService.shared.state(mid: mid)
-            relation = state
-            relationError = nil
-        } catch {
-            SafeLog.error(error)
-            relationError = error.localizedDescription
+        for attempt in 0...Self.relationRetryDelays.count {
+            if attempt > 0 {
+                try? await Task.sleep(nanoseconds: Self.relationRetryDelays[attempt - 1])
+                // 切了账号 / 换了视频时这个 task 会被取消，别再往下打。
+                if Task.isCancelled { return }
+            }
+
+            do {
+                let state = try await RelationService.shared.state(mid: mid)
+                relation = state
+                relationError = nil
+                break
+            } catch {
+                SafeLog.error(error)
+                // 未登录 / 缺 csrf 要用户自己动手，风控有 60 秒静默期 —— 这几种重试只是白等。
+                if !Self.isRetryable(error) || attempt == Self.relationRetryDelays.count {
+                    relationError = error.localizedDescription
+                    break
+                }
+            }
         }
 
-        // 分组名要给头像下面那行小字和弹层用，跟「关注态取没取到」无关，所以放在 catch 外面：
+        // 分组名要给头像下面那行小字和弹层用，跟「关注态取没取到」无关，所以放在失败分支外面：
         // `FollowFeedService` 有 5 分钟缓存（按账号隔离），连着看几条视频不会重复打 tags。
         await loadGroups()
+    }
+
+    /// 这类错误重试没有意义：得用户动手（重新登录、补 csrf），或者要等风控静默期过去。
+    private static func isRetryable(_ error: Error) -> Bool {
+        if error is RelationError { return false }
+        let mapped = APIError.mapped(error)
+        if mapped.indicatesSessionExpired { return false }
+        if case .api = mapped { return false }
+        return true
     }
 
     @MainActor

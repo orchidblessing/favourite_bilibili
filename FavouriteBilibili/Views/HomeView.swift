@@ -59,6 +59,11 @@ struct HomeView: View {
             .onReceive(NotificationCenter.default.publisher(for: .feedGroupOrderChanged)) { _ in
                 model.reloadOrder()
             }
+            // 详情页关注 / 取关 / 换组之后：只重新读一次分组缓存（服务里已经本地加减过人数），
+            // 不出网，所以顶上那排 tab 的角标立刻就变。
+            .onReceive(NotificationCenter.default.publisher(for: .feedGroupCountChanged)) { _ in
+                Task { await model.reloadGroupCounts() }
+            }
             .onChange(of: scenePhase) { phase in
                 if phase == .background {
                     leftActiveAt = Date()
@@ -636,6 +641,20 @@ final class FollowFeedViewModel: ObservableObject {
         let selectedStillExists = groups.contains { $0.id == selectedGroupId }
         if !selectedStillExists || (selectedGroupId == previousDefault && newDefault != selectedGroupId) {
             select(newDefault)
+        }
+    }
+
+    /// 关注关系变了之后刷新分组角标。
+    ///
+    /// 走的是 `groups()` 的缓存（`FollowFeedService` 里已经按动作加减过人数），所以这里
+    /// 不发请求、也不动分页会话 —— 只是把同一份数据重新读一遍，让 tab 上的数字跟着变。
+    func reloadGroupCounts() async {
+        do {
+            let fetched = try await FollowFeedService.shared.groups()
+            groups = ordered(fetched)
+        } catch {
+            // 角标刷新失败不值得打扰用户，下一次自然刷新会对上。
+            SafeLog.error(error)
         }
     }
 

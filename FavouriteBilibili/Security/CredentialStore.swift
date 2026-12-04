@@ -62,6 +62,40 @@ final class CredentialStore {
         return cookieHeader(for: mid)
     }
 
+    /// 当前账号的 csrf（`bili_jct`）。
+    ///
+    /// 写接口（关注 / 取关）要把它作为**表单字段**提交，光带在 Cookie 里不够。
+    /// 早期版本登录时可能没抓到 `bili_jct`，这时返回 nil，由调用方提示「重新登录一次」。
+    var csrfToken: String? {
+        guard let mid = activeMid else { return nil }
+        guard let value = KeychainStore.value(for: key(mid, "csrf")), !value.isEmpty else {
+            return nil
+        }
+        return value
+    }
+
+    /// 某个账号的 Cookie 键值对。
+    ///
+    /// `cookieHeader` 是给 `URLRequest` 用的（拼成一整串）；播放页的 WebView 则要把 Cookie
+    /// 一条条写进它自己的 Cookie 仓 —— 那是两套接口，但读的还是同一份凭证。
+    /// 没有 `SESSDATA` 就是未登录，返回空数组。
+    func cookiePairs(for mid: Int64) -> [(name: String, value: String)] {
+        guard mid > 0 else { return [] }
+        guard let session = KeychainStore.value(for: key(mid, "session")), !session.isEmpty else {
+            return []
+        }
+
+        var pairs: [(name: String, value: String)] = [(name: "SESSDATA", value: session)]
+        if let csrf = KeychainStore.value(for: key(mid, "csrf")), !csrf.isEmpty {
+            pairs.append((name: "bili_jct", value: csrf))
+        }
+        pairs.append((name: "DedeUserID", value: String(mid)))
+        if let buvid3 = KeychainStore.value(for: key(mid, "buvid3")), !buvid3.isEmpty {
+            pairs.append((name: "buvid3", value: buvid3))
+        }
+        return pairs
+    }
+
     func cookieHeader(for mid: Int64) -> String? {
         lock.lock()
         if let cached = cookieCache[mid] {
@@ -70,20 +104,11 @@ final class CredentialStore {
         }
         lock.unlock()
 
-        guard let session = KeychainStore.value(for: key(mid, "session")), !session.isEmpty else {
-            return nil
-        }
+        // 两处读同一份凭证：改成从 `cookiePairs` 拼，避免以后加字段时只改了一边。
+        let pairs = cookiePairs(for: mid)
+        guard !pairs.isEmpty else { return nil }
 
-        var parts = ["SESSDATA=\(session)"]
-        if let csrf = KeychainStore.value(for: key(mid, "csrf")), !csrf.isEmpty {
-            parts.append("bili_jct=\(csrf)")
-        }
-        parts.append("DedeUserID=\(mid)")
-        if let buvid3 = KeychainStore.value(for: key(mid, "buvid3")), !buvid3.isEmpty {
-            parts.append("buvid3=\(buvid3)")
-        }
-
-        let header = parts.joined(separator: "; ")
+        let header = pairs.map { "\($0.name)=\($0.value)" }.joined(separator: "; ")
         lock.lock()
         cookieCache[mid] = header
         lock.unlock()

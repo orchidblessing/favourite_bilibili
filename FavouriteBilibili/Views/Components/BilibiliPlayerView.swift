@@ -20,6 +20,9 @@ import WebKit
 ///    所以原生还会给 `<html>` 打上 `fb-native-full`，由注入的样式把容器链钉成视口大小。
 /// 4. 播放器没有倍速、也不记进度。这两件事由脚本补：倍速直接改 `video.playbackRate`
 ///    并在轮询里兜底重设（换源会把它重置回 1），进度按 8 秒一次回传给原生落盘。
+/// 5. 清晰度没有对外接口：能播哪些档位是服务端按登录态 / 大会员权限裁好的，前端只能走
+///    官方自己的清晰度菜单。原生给一个固定入口并记住选择，脚本负责点菜单、再把「实际在播
+///    哪一档」报回来 —— 没权限的档位播放器会自己回落，界面上照实显示落回后的档位。
 struct BilibiliPlayerView: UIViewRepresentable {
     let bvid: String
     /// 上次看到的位置（秒）。0 表示从头开始。
@@ -39,6 +42,7 @@ struct BilibiliPlayerView: UIViewRepresentable {
         context.coordinator.attachWebView(into: host)
         context.coordinator.load(bvid: bvid, startAt: startAt)
         context.coordinator.applyRate(controller?.rate)
+        context.coordinator.applyQuality(controller?.quality)
         return host
     }
 
@@ -49,6 +53,7 @@ struct BilibiliPlayerView: UIViewRepresentable {
         context.coordinator.attachWebView(into: host)
         context.coordinator.load(bvid: bvid, startAt: startAt)
         context.coordinator.applyRate(controller?.rate)
+        context.coordinator.applyQuality(controller?.quality)
     }
 
     static func playerURL(bvid: String, startAt: Double = 0) -> URL? {
@@ -407,6 +412,225 @@ struct BilibiliPlayerView: UIViewRepresentable {
         }
       };
 
+      // MARK: - 清晰度
+
+      // 官方 embed 播放器没有对外暴露「切清晰度」的稳定接口：能播哪些档位是服务端按
+      // 登录态 / 大会员权限裁好的，前端只能走它自己的清晰度菜单。所以这里两条路都留着：
+      // ① 少数版本挂了 player.setQuality 之类的内部方法，能调通就先用，省一次点菜单；
+      // ② 调不通就点开控件栏里的清晰度入口、再点目标档 —— 和用户手点菜单是同一条路径，
+      //    不碰播放地址、不解析流，版权与播放统计仍归官方。
+      // 没有权限的档位播放器会自己回落到可用最高档；这里只负责把「实际在用哪一档」报回去，
+      // 原生据此把按钮文案换成真实档位，而不是死守用户选的那个。
+      var QUALITY_LIST = [
+        { qn: 112, name: '1080P 高码率', short: '1080P+' },
+        { qn: 80, name: '1080P', short: '1080P' },
+        { qn: 64, name: '720P', short: '720P' },
+        { qn: 32, name: '480P', short: '480P' },
+        { qn: 16, name: '360P', short: '360P' }
+      ];
+
+      var desiredQuality = 0;       // 原生下发的目标档位，0 = 不干预
+      var qualityTriedFor = 0;      // 这一页已经试过的档位，避免反复弹菜单
+      var qualityAttempts = 0;
+      var qualityBusy = false;
+      var lastQualityQn = 0;
+      var qualityAfterPlay = false;
+
+      // 把控件上的文字（"720P" / "1080P+" / "1080P 高码率"）折算成 qn。
+      // 刻意不用正则：这段代码在 Swift 多行字符串里，反斜杠会被 Swift 先吃掉一层。
+      function qualityFromText(text) {
+        var value = String(text || '');
+        if (!value || value.length > 24) { return 0; }
+        if (value.indexOf('1080P+') >= 0) { return 112; }
+        if (value.indexOf('高码率') >= 0) { return 112; }
+        if (value.indexOf('1080') >= 0) { return 80; }
+        if (value.indexOf('720') >= 0) { return 64; }
+        if (value.indexOf('480') >= 0) { return 32; }
+        if (value.indexOf('360') >= 0) { return 16; }
+        return 0;
+      }
+
+      // 控件栏里的清晰度入口。优先认皮肤自带类名；认不到再按「文字像 720P / 1080P / 自动 / 清晰度」兜底，
+      // 只在小范围（控件栏）里找，不去全页乱点。
+      function qualityTrigger() {
+        var known = document.querySelector('.bpx-player-ctrl-quality, .gsl-quality, [class*="ctrl-quality"], [class*="quality-btn"]');
+        if (known) { return known; }
+        var scopes = document.querySelectorAll('.gsl-control, .bpx-player-control-bottom, .bpx-player-control-wrap, [class*="control-bar"], [class*="control-bottom"]');
+        for (var s = 0; s < scopes.length; s += 1) {
+          var nodes = scopes[s].querySelectorAll('div, span, li, button');
+          for (var i = 0; i < nodes.length; i += 1) {
+            var value = String(nodes[i].textContent || '');
+            if (value.length > 8) { continue; }
+            if (qualityFromText(value) > 0 || value.indexOf('自动') >= 0 || value.indexOf('清晰度') >= 0) { return nodes[i]; }
+          }
+        }
+        return null;
+      }
+
+      // 面板里目标档的那一行。同一档位往往有多个节点命中（行、行里的文字、包了一层的容器），
+      // 取**层级最深**的那个：容器上点一下等于没选，而末级节点点下去事件会冒泡到行的处理函数。
+      function qualityOption(target, trigger) {
+        var scopes = document.querySelectorAll('[class*="quality-panel"], [class*="quality-list"], [class*="ctrl-quality"], [class*="gsl-quality"]');
+        var nodes = [];
+        var collect = function (root) {
+          var list = root.querySelectorAll('li, div, span, button');
+          for (var i = 0; i < list.length; i += 1) { nodes.push(list[i]); }
+        };
+        for (var s = 0; s < scopes.length; s += 1) { collect(scopes[s]); }
+        if (!nodes.length) { collect(document.body); }
+
+        var best = null;
+        var bestDepth = -1;
+        for (var i = 0; i < nodes.length; i += 1) {
+          var node = nodes[i];
+          if (node === trigger) { continue; }
+          var value = String(node.textContent || '');
+          if (value.length > 20) { continue; }
+          if (qualityFromText(value) !== target) { continue; }
+          var depth = 0;
+          var walker = node;
+          while (walker.parentNode) { depth += 1; walker = walker.parentNode; }
+          if (depth > bestDepth) { best = node; bestDepth = depth; }
+        }
+        return best;
+      }
+
+      function qualityInternal(target) {
+        var instance = player();
+        if (!instance) { return false; }
+        var methods = ['setQuality', 'switchQuality', 'changeQuality'];
+        for (var i = 0; i < methods.length; i += 1) {
+          if (typeof instance[methods[i]] !== 'function') { continue; }
+          try { instance[methods[i]](target); return true; } catch (error) {}
+        }
+        return false;
+      }
+
+      // 当前实际在播的档位。拿不到就返回 0，原生那边继续显示用户选的值。
+      function readQuality() {
+        var instance = player();
+        if (instance) {
+          var getters = ['getQuality', 'getPlayerQuality'];
+          for (var i = 0; i < getters.length; i += 1) {
+            if (typeof instance[getters[i]] !== 'function') { continue; }
+            try {
+              var value = Number(instance[getters[i]]());
+              if (isFinite(value) && value > 0) { return value; }
+            } catch (error) {}
+          }
+        }
+        var trigger = qualityTrigger();
+        if (trigger) { return qualityFromText(trigger.textContent); }
+        return 0;
+      }
+
+      function reportQuality(force) {
+        var qn = readQuality();
+        if (!qn) { return; }
+        if (!force && qn === lastQualityQn) { return; }
+        lastQualityQn = qn;
+        post({ type: 'quality', qn: qn });
+      }
+
+      function retryQuality() {
+        if (desiredQuality <= 0) { return; }
+        // 试两轮还不行就认了：视频源本身没有这一档，再点下去只会来回弹菜单。
+        if (qualityAttempts >= 2) {
+          post({ type: 'qualityFailed', qn: desiredQuality });
+          return;
+        }
+        qualityAttempts += 1;
+        window.setTimeout(attemptQuality, 1500);
+      }
+
+      function attemptQuality() {
+        if (desiredQuality <= 0 || qualityBusy) { return; }
+        if (qualityInternal(desiredQuality)) {
+          window.setTimeout(function () { reportQuality(true); }, 1200);
+          return;
+        }
+
+        var trigger = qualityTrigger();
+        if (!trigger) { retryQuality(); return; }
+
+        qualityBusy = true;
+        var instance = player();
+        if (instance && instance.store && typeof instance.store.emit === 'function') {
+          // 控件栏闲置 3 秒会自己收起来，收起状态下点它的按钮不生效，先喊一声。
+          try { instance.store.emit('ctrl_show'); } catch (error) {}
+        }
+        try { trigger.click(); } catch (error) { qualityBusy = false; retryQuality(); return; }
+
+        // 面板是异步插进来的，等一拍再找目标行。
+        window.setTimeout(function () {
+          var option = qualityOption(desiredQuality, trigger);
+          if (option) {
+            try { option.click(); } catch (error) {}
+          } else {
+            // 没找到目标行：把面板收回去，否则播放器会停在一个打开的空面板上。
+            try { trigger.click(); } catch (error) {}
+          }
+          qualityBusy = false;
+          if (option) {
+            window.setTimeout(function () { reportQuality(true); }, 1200);
+          } else {
+            retryQuality();
+          }
+        }, 340);
+      }
+
+      function applyQuality() {
+        if (desiredQuality <= 0 || qualityBusy) { return; }
+        if (qualityTriedFor === desiredQuality) { return; }
+        if (!activeVideo()) { return; }   // 播放器还没起，等下一轮
+
+        // 已经在目标档了就别去点菜单：既省一次误触，也避免「本来就在 720P」却报切档失败。
+        var current = readQuality();
+        if (current === desiredQuality) {
+          qualityTriedFor = desiredQuality;
+          lastQualityQn = current;
+          post({ type: 'quality', qn: current });
+          return;
+        }
+
+        qualityTriedFor = desiredQuality;
+        qualityAttempts = 0;
+        attemptQuality();
+      }
+
+      window.__fbSetQuality = function (qn) {
+        var value = Number(qn);
+        if (!isFinite(value) || value <= 0) { return; }
+        // 同一个档位重复下发（SwiftUI 刷新会顺带带一次）不再重来一遍：
+        // 否则刚关掉的菜单会被重新点开，用户会看到面板闪两下。
+        if (value === desiredQuality) { return; }
+        desiredQuality = value;
+        qualityTriedFor = 0;
+        qualityAttempts = 0;
+        applyQuality();
+      };
+
+      // 「再选一次」用：同档重复下发会被上面的判重挡掉，这里显式重来一轮
+      // （用户看到档位被回落 / 手动在官方控件里改过之后，需要一个能重新应用的入口）。
+      window.__fbRetryQuality = function () {
+        if (desiredQuality <= 0) { return; }
+        qualityTriedFor = 0;
+        qualityAttempts = 0;
+        applyQuality();
+      };
+
+      // 页面是 autoplay=0 打开的：播放器还没开始播时控件栏可能没建好，早点去点菜单点不动。
+      // 所以等到真的开播时补一次；只补一次，而且只在「之前一个档位都没读到」时才补 ——
+      // 能读到档位说明那条路子是通的，再点一次只会多闪一下菜单。
+      function applyQualityAfterPlay() {
+        if (qualityAfterPlay || desiredQuality <= 0) { return; }
+        qualityAfterPlay = true;
+        if (lastQualityQn !== 0) { return; }
+        qualityTriedFor = 0;
+        qualityAttempts = 0;
+        applyQuality();
+      }
+
       // MARK: - 倍速 / 续播 / 进度
 
       // 倍速不直接改一次就算完：换清晰度、切 P、播放器重建 video 元素都会把它重置回 1，
@@ -458,7 +682,8 @@ struct BilibiliPlayerView: UIViewRepresentable {
 
       window.__fbReportProgress = function () { reportProgress(true); };
 
-      // 非冒泡事件（pause / ended）在捕获阶段一样能收到，挂在 document 上就够了。
+      // 非冒泡事件（pause / ended / playing）在捕获阶段一样能收到，挂在 document 上就够了。
+      document.addEventListener('playing', applyQualityAfterPlay, true);
       document.addEventListener('pause', function () { reportProgress(true); }, true);
       document.addEventListener('ended', function () { reportProgress(true); }, true);
       document.addEventListener('visibilitychange', function () {
@@ -513,6 +738,10 @@ struct BilibiliPlayerView: UIViewRepresentable {
         // 倍速可能被播放器重置，续播要等 metadata，进度按节流上报。
         applyRate();
         applyStart();
+        // 清晰度只在「换了目标档 / 换了视频」时试一次，成功或放弃都不再重复弹菜单；
+        // 实际档位每轮读一次，权限不够被回落时界面能跟上。
+        applyQuality();
+        reportQuality(false);
         reportProgress(false);
         var instance = player();
         if (!instance || typeof instance.isFullScreen !== 'function') { return; }
@@ -536,9 +765,59 @@ struct BilibiliPlayerView: UIViewRepresentable {
     """
 }
 
+// MARK: - 清晰度档位
+
+/// 官方播放器支持的五档清晰度，`qn` 与 web 端一致。
+///
+/// 档位不是「想给多少给多少」：112 要大会员、80 要登录，64 及以下是登录态下都能拿到的。
+/// App 的首页关注流本来就必须登录，所以 720P 一定有；再往上才可能有权限不足的回落。
+struct PlayerQuality: Identifiable, Hashable {
+    let qn: Int
+    let name: String
+    /// 按钮上的短标签，放得下才不挤播放器右上角。
+    let short: String
+    let note: String
+    let badge: String?
+    let requiresVip: Bool
+
+    var id: Int { qn }
+
+    static let all: [PlayerQuality] = [
+        PlayerQuality(qn: 112, name: "1080P 高码率", short: "1080P+", note: "需大会员", badge: "大会员", requiresVip: true),
+        PlayerQuality(qn: 80, name: "1080P", short: "1080P", note: "需登录", badge: nil, requiresVip: false),
+        PlayerQuality(qn: 64, name: "720P", short: "720P", note: "免大会员", badge: "默认", requiresVip: false),
+        PlayerQuality(qn: 32, name: "480P", short: "480P", note: "省流量", badge: nil, requiresVip: false),
+        PlayerQuality(qn: 16, name: "360P", short: "360P", note: "弱网兜底", badge: nil, requiresVip: false)
+    ]
+
+    /// 默认档：画质与流量的折中，登录态下稳定可用。
+    /// 按 qn 取而不是按下标取 —— 以后往列表里加档位时不会悄悄把默认档换掉。
+    static var standard: PlayerQuality {
+        all.first { $0.qn == 64 } ?? all[0]
+    }
+
+    static func matching(_ qn: Int) -> PlayerQuality? {
+        all.first { $0.qn == qn }
+    }
+}
+
+/// 清晰度选择的持久化。和倍速同一套策略：跨视频记住，换视频不回到默认档。
+enum PlayerQualityPreference {
+    private static let key = "player.quality.qn"
+
+    static var current: PlayerQuality {
+        let qn = UserDefaults.standard.integer(forKey: key)
+        return PlayerQuality.matching(qn) ?? PlayerQuality.standard
+    }
+
+    static func save(_ quality: PlayerQuality) {
+        UserDefaults.standard.set(quality.qn, forKey: key)
+    }
+}
+
 // MARK: - 原生 → 播放页的控制通道
 
-/// 从原生向播放页下发控制指令（倍速 / 续播），并接收播放进度。
+/// 从原生向播放页下发控制指令（倍速 / 清晰度 / 续播），并接收播放进度与实际档位。
 ///
 /// 只是一层薄封装：真正干活的是注入脚本里的 `window.__fb*` 函数。
 /// WebView 用 `weak` 持有：全屏时它会被挪到另一个容器上，引用本身不用跟着换。
@@ -546,6 +825,13 @@ final class PlayerController: ObservableObject {
     weak var webView: WKWebView?
     /// 目标倍速。播放器换源 / 切清晰度会把它重置回 1，注入脚本按这个值持续校正。
     private(set) var rate: Double = 1.0
+
+    /// 用户选的清晰度（跨视频记住）。网页那边据此去点官方清晰度菜单。
+    @Published private(set) var quality: PlayerQuality = PlayerQualityPreference.current
+    /// 当前视频实际在播的档位。读不到时为 nil，界面退回显示选择值。
+    @Published private(set) var actualQuality: PlayerQuality?
+    /// 目标档没切成（视频源没有这一档）时给一句提示，界面弹一次就清掉。
+    @Published private(set) var qualityFailure: String?
 
     func attach(_ webView: WKWebView) {
         self.webView = webView
@@ -556,6 +842,53 @@ final class PlayerController: ObservableObject {
         let value = min(max(rate, 0.25), 4)
         self.rate = value
         evaluate("window.__fbSetRate && window.__fbSetRate(\(value))")
+    }
+
+    /// 设置清晰度并落盘。同档重复选不做任何事，免得白弹一次菜单。
+    func setQuality(_ value: PlayerQuality) {
+        guard value.qn != quality.qn else { return }
+        quality = value
+        actualQuality = nil
+        qualityFailure = nil
+        Self.didReportQualityFailure = false
+        PlayerQualityPreference.save(value)
+        evaluate("window.__fbSetQuality && window.__fbSetQuality(\(value.qn))")
+    }
+
+    /// 把当前选择的档位重新应用一遍。
+    ///
+    /// 用户选了同一档、或看到档位被回落之后，需要一个「再试一次」的入口：
+    /// 注入脚本对同档下发是判重的，所以这里走单独的 retry 通道。
+    func retryQuality() {
+        qualityFailure = nil
+        Self.didReportQualityFailure = false
+        evaluate("window.__fbRetryQuality && window.__fbRetryQuality()")
+    }
+
+    /// 网页报回来的实际档位。可能比用户选的低 —— 那是官方播放器的权限回落，不是错误。
+    func noteActualQuality(_ reported: PlayerQuality) {
+        actualQuality = reported
+        if reported.qn == quality.qn {
+            qualityFailure = nil
+        }
+    }
+
+    /// 脚本试了两轮都没切到目标档：多半是播放页的清晰度菜单换了结构。
+    ///
+    /// 每次启动只提示一次 —— 如果这条路子整条不通（比如移动版 embed 页压根没这菜单），
+    /// 每换一条视频弹一遍就成了骚扰；提示一次足够让人知道「这档没生效」。
+    func noteQualityFailure(qn: Int) {
+        guard qn == quality.qn else { return }
+        guard !Self.didReportQualityFailure else { return }
+        Self.didReportQualityFailure = true
+        qualityFailure = "这个档位没切成，播放器保持在 \(actualQuality?.name ?? "当前档位")"
+    }
+
+    /// 本次启动是否已经提示过切档失败。
+    private static var didReportQualityFailure = false
+
+    func clearQualityFailure() {
+        qualityFailure = nil
     }
 
     func seek(to seconds: Double) {
@@ -670,6 +1003,8 @@ extension BilibiliPlayerView {
         private var loadedBVID: String?
         /// 已经下发给网页的倍速。页面重新加载会清零，所以换 bvid 时要一起重置。
         private var appliedRate: Double?
+        /// 已经下发给网页的清晰度 qn。页面重新加载后脚本状态归零，同样要重发。
+        private var appliedQuality: Int?
         /// 续播位置。页面加载完成后补一次 seek，防止 `t=` 参数被播放器忽略。
         private var startPosition: Double = 0
         /// 续播只补一次：页面内部再跳转（换清晰度、广告位）时不该把用户拽回起点。
@@ -677,6 +1012,11 @@ extension BilibiliPlayerView {
         private var isFullscreen = false
         private var isLeavingFullscreen = false
         private var fullscreenController: FullscreenPlayerViewController?
+        /// 登录态是否已经写进 Cookie 仓。没写完之前先攒着 URL，别急着加载。
+        private var isCredentialReady = false
+        private var pendingURL: URL?
+        /// 当前 Cookie 仓里写的是哪个账号。切换 / 退出账号后要重写，否则这一页会沿用上一个身份。
+        private var installedMid: Int64?
 
         override init() {
             let configuration = WKWebViewConfiguration()
@@ -708,6 +1048,119 @@ extension BilibiliPlayerView {
             webView.scrollView.bounces = false
             webView.scrollView.pinchGestureRecognizer?.isEnabled = false
             webView.allowsLinkPreview = false
+
+            installCredentials()
+        }
+
+        /// 把当前账号的 Cookie 写进播放页自己的 Cookie 仓。
+        ///
+        /// 为什么必须有这一步：播放页是官方 https 页面，但**能拿到哪些清晰度档位是服务端按
+        /// 登录态裁的** —— 匿名态最高只到 480P 左右，720P / 1080P 要登录、1080P+ 要大会员。
+        /// WebView 的 `websiteDataStore` 是 `.nonPersistent()`，不会自动继承登录页的 Cookie，
+        /// 所以不灌一遍的话，清晰度功能整个是空转（用户选了 720P 也会被回落）。
+        ///
+        /// 账号变了（切换账号 / 退出登录）会先把旧 Cookie 清掉再写：否则退出登录之后，
+        /// 这个还活着的播放器仍能用上一个账号的身份继续请求。
+        ///
+        /// 用的是内存态 Cookie 仓：进程内有效、退出即销毁，不额外落盘。
+        private func installCredentials() {
+            let activeMid = CredentialStore.shared.activeMid
+            let needsReset = installedMid != nil && installedMid != activeMid
+            installedMid = activeMid
+
+            guard let mid = activeMid else {
+                // 退出登录：清干净，按匿名加载（清空仓是幂等的，没登录过也安全）。
+                writeCookies([], reset: true) { [weak self] in self?.flushPendingLoad() }
+                return
+            }
+
+            let pairs = CredentialStore.shared.cookiePairs(for: mid)
+                // 播放页不做写操作，用不到 CSRF —— 少给一条就少一份暴露面。
+                .filter { $0.name != "bili_jct" }
+
+            writeCookies(pairs, reset: needsReset) { [weak self] in
+                self?.flushPendingLoad()
+            }
+        }
+
+        /// 需要清旧 Cookie 时先清再写；不需要就直接写。完成后回调（主线程）。
+        private func writeCookies(
+            _ pairs: [(name: String, value: String)],
+            reset: Bool = false,
+            completion: @escaping () -> Void
+        ) {
+            if reset {
+                removeCookies { [weak self] in
+                    self?.writeCookieValues(pairs, completion: completion)
+                }
+                return
+            }
+            writeCookieValues(pairs, completion: completion)
+        }
+
+        private func writeCookieValues(
+            _ pairs: [(name: String, value: String)],
+            completion: @escaping () -> Void
+        ) {
+            guard !pairs.isEmpty else {
+                completion()
+                return
+            }
+
+            let store = webView.configuration.websiteDataStore.httpCookieStore
+            let expires = Date().addingTimeInterval(7 * 24 * 3600)
+            let group = DispatchGroup()
+
+            for pair in pairs {
+                let properties: [HTTPCookiePropertyKey: Any] = [
+                    .name: pair.name,
+                    .value: pair.value,
+                    .domain: ".bilibili.com",
+                    .path: "/",
+                    .secure: "TRUE",
+                    .expires: expires
+                ]
+                guard let cookie = HTTPCookie(properties: properties) else {
+                    // 值里有 HTTPCookie 不认的字符时会走到这里。静默跳过会让人以为「登录了但没生效」，
+                    // 所以留一条脱敏日志（只记 Cookie 名，不记值）。
+                    SafeLog.info("播放页 Cookie 构造失败：\(pair.name)")
+                    continue
+                }
+                group.enter()
+                store.setCookie(cookie) { group.leave() }
+            }
+
+            group.notify(queue: .main, execute: completion)
+
+            // 兜底：Cookie 仓万一没回调（极少数情况下会挂住），别把播放一起卡死。
+            // 到点就照常加载，匿名起播也总比一直转圈强。
+            DispatchQueue.main.asyncAfter(deadline: .now() + 2, execute: completion)
+        }
+
+        /// 只清 bilibili.com 的 Cookie，别碰别的站点（这个仓是给播放页专用的）。
+        private func removeCookies(completion: @escaping () -> Void) {
+            let store = webView.configuration.websiteDataStore.httpCookieStore
+            store.getAllCookies { cookies in
+                let targets = cookies.filter { $0.domain.contains("bilibili.com") }
+                guard !targets.isEmpty else {
+                    DispatchQueue.main.async(execute: completion)
+                    return
+                }
+                let group = DispatchGroup()
+                for cookie in targets {
+                    group.enter()
+                    store.deleteCookie(cookie) { group.leave() }
+                }
+                group.notify(queue: .main, execute: completion)
+            }
+        }
+
+        /// 登录态就绪（或兜底超时）后，把攒着的地址真正加载出去。重复调用是安全的。
+        private func flushPendingLoad() {
+            isCredentialReady = true
+            guard let url = pendingURL else { return }
+            pendingURL = nil
+            webView.load(URLRequest(url: url))
         }
 
         /// 只在 bvid 变化时重新请求，避免 SwiftUI 反复刷新导致播放中断。
@@ -716,9 +1169,22 @@ extension BilibiliPlayerView {
             guard let url = BilibiliPlayerView.playerURL(bvid: bvid, startAt: startAt) else { return }
             loadedBVID = bvid
             appliedRate = nil
+            appliedQuality = nil
             startPosition = startAt
             startApplied = false
-            webView.load(URLRequest(url: url))
+
+            // Cookie 还没写完就先记下地址，写完再加载 —— 否则第一个请求就是匿名态，
+            // 播放器会按 480P 起播，之后再切清晰度也上不去。
+            if isCredentialReady, installedMid == CredentialStore.shared.activeMid {
+                webView.load(URLRequest(url: url))
+            } else {
+                pendingURL = url
+                // 已经就绪但账号变了（切换 / 退出）：重写 Cookie 再加载这一页。
+                if isCredentialReady {
+                    isCredentialReady = false
+                    installCredentials()
+                }
+            }
         }
 
         /// 把宿主当前选中的倍速同步进网页。同一档位只下发一次，别跟着 SwiftUI 刷新反复 eval。
@@ -727,6 +1193,17 @@ extension BilibiliPlayerView {
             appliedRate = rate
             webView.evaluateJavaScript(
                 "window.__fbSetRate && window.__fbSetRate(\(rate))",
+                completionHandler: nil
+            )
+        }
+
+        /// 把宿主持久化的清晰度同步进网页。同样只在档位变化（或页面重载）时下发，
+        /// 否则每次 SwiftUI 刷新都让脚本重走一遍「点菜单」，播放器会不停闪面板。
+        func applyQuality(_ quality: PlayerQuality?) {
+            guard let quality, appliedQuality != quality.qn else { return }
+            appliedQuality = quality.qn
+            webView.evaluateJavaScript(
+                "window.__fbSetQuality && window.__fbSetQuality(\(quality.qn))",
                 completionHandler: nil
             )
         }
@@ -753,6 +1230,21 @@ extension BilibiliPlayerView {
                 let seconds = (payload["t"] as? NSNumber)?.doubleValue ?? 0
                 let duration = (payload["duration"] as? NSNumber)?.doubleValue ?? 0
                 PlaybackProgress.record(bvid: bvid, seconds: seconds, duration: duration)
+            case "quality":
+                // 实际在播的档位。权限不足时官方播放器会自己回落，界面跟着换文案。
+                let qn = (payload["qn"] as? NSNumber)?.intValue ?? 0
+                if let reported = PlayerQuality.matching(qn), let controller {
+                    DispatchQueue.main.async {
+                        controller.noteActualQuality(reported)
+                    }
+                }
+            case "qualityFailed":
+                let qn = (payload["qn"] as? NSNumber)?.intValue ?? 0
+                if let controller {
+                    DispatchQueue.main.async {
+                        controller.noteQualityFailure(qn: qn)
+                    }
+                }
             default:
                 break
             }
@@ -761,8 +1253,10 @@ extension BilibiliPlayerView {
         /// 页面加载完成：之前在 about:blank 上下发的倍速 / seek 等于没生效，这里补一次。
         func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
             appliedRate = nil
+            appliedQuality = nil
             if let controller {
                 applyRate(controller.rate)
+                applyQuality(controller.quality)
                 // 只补一次 seek，之后由用户自己控制；脚本内部还会等 metadata 就绪。
                 if !startApplied, startPosition >= 5 {
                     startApplied = true

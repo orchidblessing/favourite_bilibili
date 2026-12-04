@@ -48,6 +48,38 @@ enum BiliSession {
         request.setValue("https://www.bilibili.com/", forHTTPHeaderField: "Referer")
         return request
     }
+
+    /// 写接口（表单 POST）。头与前两个保持一字不差：UA / Referer / Cookie 只有这一处定义，
+    /// 别再为某个接口单独拼一份 —— 之前 Origin 那类差异就是这么漏出去的。
+    ///
+    /// 注意：**不要**补 `Origin`。项目里已实测带 Origin 会被判成非浏览器请求
+    /// （`nav` 直接 -101），写接口同样不该冒这个险。
+    static func formPost(_ url: URL, fields: [String: String], timeout: TimeInterval = 20) -> URLRequest {
+        // 显式写 `Self.`：下面这个局部变量也叫 request，裸写会撞上「用它自己的初始值」。
+        var request = Self.request(url, timeout: timeout)
+        request.httpMethod = "POST"
+        request.setValue(
+            "application/x-www-form-urlencoded; charset=UTF-8",
+            forHTTPHeaderField: "Content-Type"
+        )
+        request.httpBody = formEncoded(fields).data(using: .utf8)
+        return request
+    }
+
+    /// 表单编码：key 排序后拼接，只保留 RFC 3986 的 unreserved 字符。
+    /// 用固定的字符集而不是 `.urlQueryAllowed`：后者不转义 `&` 与 `=`，值里带一个就串字段。
+    static func formEncoded(_ fields: [String: String]) -> String {
+        var allowed = CharacterSet.alphanumerics
+        allowed.insert(charactersIn: "-._~")
+        return fields
+            .sorted { $0.key < $1.key }
+            .map { key, value in
+                let encodedKey = key.addingPercentEncoding(withAllowedCharacters: allowed) ?? key
+                let encodedValue = value.addingPercentEncoding(withAllowedCharacters: allowed) ?? value
+                return "\(encodedKey)=\(encodedValue)"
+            }
+            .joined(separator: "&")
+    }
 }
 
 /// 全局 API 限速闸门。

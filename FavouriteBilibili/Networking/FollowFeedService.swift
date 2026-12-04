@@ -1,5 +1,13 @@
 import Foundation
 
+extension Notification.Name {
+    /// 关注 / 取关 / 换组之后广播。
+    ///
+    /// 首页据此把顶上那排分组角标刷一遍：角标数字在 `FollowFeedService` 里已经本地加减过，
+    /// 收到通知只需要重新读一次缓存（不发请求），所以是立刻生效，不用等 5 分钟 TTL。
+    static let feedGroupCountChanged = Notification.Name("FavouriteBilibili.feedGroupCountChanged")
+}
+
 /// 一页关注流内容。首屏和「加载更多」返回同一个形状，界面不用分两套逻辑。
 struct FeedPage {
     let videos: [FeedVideo]
@@ -73,6 +81,9 @@ actor FollowFeedService {
     }()
     private var groupsCache: [FollowGroup]?
     private var groupsCachedAt = Date.distantPast
+    /// 这份分组缓存是哪个账号的。切账号后必须作废 —— 分组是账号级的，
+    /// 拿上一个账号的 tagid 去关注，轻则归错组，重则直接被服务端拒。
+    private var groupsAccountMid: Int64?
     /// 每个分组各自记一次「上次真的刷过」的时间：冷却按分组算，
     /// 切到另一个分组立刻下拉不该被上一个分组的冷却拦住。
     private var lastForcedRefreshAt: [Int64: Date] = [:]
@@ -101,7 +112,10 @@ actor FollowFeedService {
     /// 5 分钟内复用上一次结果：首页启动拉一次、点开「分组与排序」又拉一次，
     /// 同一份数据打两遍 `/x/relation/tags` 没有意义。分组增删不频繁，短暂延迟可以接受。
     func groups() async throws -> [FollowGroup] {
-        if let groupsCache, Date().timeIntervalSince(groupsCachedAt) < groupsTTL {
+        let accountMid = CredentialStore.shared.activeMid ?? 0
+        if let groupsCache,
+           groupsAccountMid == accountMid,
+           Date().timeIntervalSince(groupsCachedAt) < groupsTTL {
             return groupsCache
         }
 
@@ -118,7 +132,52 @@ actor FollowFeedService {
         }
         groupsCache = result
         groupsCachedAt = Date()
+        groupsAccountMid = accountMid
         return result
+    }
+
+    /// 详情页关注 / 取关 / 换组成功之后调用。
+    ///
+    /// 做两件事：
+    /// 1. **本地先修正分组角标**（+1 / -1 / 两个分组各动一次）。服务端的人数要等下一次
+    ///    `/x/relation/tags` 才变，本地先改，首页 tab 立刻能看到；改完广播一次，
+    ///    首页重新读缓存即可 —— 这条路径不出网。
+    /// 2. **作废成员名单**（不动分页会话）：新关注的 UP 下次补池就会进流，不必等 10 分钟 TTL；
+    ///    已经翻出来的列表和游标保持原样，不会因为一次关注就把人拽回第一页。
+    ///
+    /// `old` 为 nil 表示进这页时没取到关注态，那就只做第 2 步，不猜数字。
+    func applyRelationChange(from old: RelationState?, to new: RelationState) {
+        if let old {
+            let oldTag = old.isFollowing ? old.primaryTagId : nil
+            let newTag = new.isFollowing ? new.primaryTagId : nil
+            if old.isFollowing != new.isFollowing || oldTag != newTag {
+                if let oldTag { bumpGroupCount(oldTag, by: -1) }
+                if let newTag { bumpGroupCount(newTag, by: 1) }
+                // 这个 actor 不在主线程上，通知放到主队列再发：订阅方（首页）直接拿到就能刷新，
+                // 不用每个订阅点都自己再 hop 一次。
+                DispatchQueue.main.async {
+                    NotificationCenter.default.post(name: .feedGroupCountChanged, object: nil)
+                }
+            }
+        }
+        membersCache.removeAll()
+    }
+
+    /// 改一个分组的人数。没有缓存 / 不是真实分组（「全部关注」是聚合视图）就跳过。
+    ///
+    /// 只改本地数字，不改服务端：下一次 tags 请求回来会以服务端为准。
+    private func bumpGroupCount(_ tagId: Int64, by delta: Int) {
+        guard var cached = groupsCache,
+              let index = cached.firstIndex(where: { $0.id == tagId && !$0.isAll }) else {
+            return
+        }
+        let current = cached[index].count ?? 0
+        cached[index] = FollowGroup(
+            id: cached[index].id,
+            name: cached[index].name,
+            count: max(0, current + delta)
+        )
+        groupsCache = cached
     }
 
     // MARK: - 分页

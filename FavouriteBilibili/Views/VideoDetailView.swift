@@ -25,6 +25,17 @@ struct VideoDetailView: View {
     /// 退出转场时 `relatedTarget` 会被清空，留一份用来撑住目标页，避免闪一下空视图。
     @State private var lastRelatedTarget: VideoSummary?
 
+    /// 清晰度弹层。
+    @State private var isQualityPresented = false
+
+    /// UP 的关注态。`nil` = 还没取到（加载中 / 未登录 / 失败）。
+    @State private var relation: RelationState?
+    @State private var relationError: String?
+    @State private var isRelationLoading = false
+    /// 账号里的关注分组，弹层单选要用；关注态拿到之后再懒加载。
+    @State private var groups: [FollowGroup] = []
+    @State private var isFollowSheetPresented = false
+
     init(video: VideoSummary, origin: CacheSource = .feed) {
         self.video = video
         self.origin = origin
@@ -37,6 +48,12 @@ struct VideoDetailView: View {
                 BilibiliPlayerView(bvid: video.bvid, startAt: resumeAt, controller: player)
                     .aspectRatio(16.0 / 9.0, contentMode: .fit)
                     .background(Color.black)
+                    // 清晰度的固定入口。播放页自己也有这个菜单，但它藏在控件栏里、闲置还会收起，
+                    // 这里给一个始终在角落的入口，用户不用先把控件栏点出来。
+                    .overlay(alignment: .topTrailing) {
+                        qualityChip
+                            .padding(8)
+                    }
 
                 VStack(alignment: .leading, spacing: 14) {
                     Text(detail?.title ?? video.title)
@@ -139,9 +156,20 @@ struct VideoDetailView: View {
         .task {
             await loadRelated()
         }
+        // 关注态要等详情回来才知道 `mid`（列表模型里没有 UP 的 mid）；
+        // key 里带上当前账号：切了账号再回到这一页，必须按新账号重取，否则会显示错状态。
+        .task(id: relationKey) {
+            guard let mid = detail?.owner.mid else { return }
+            await loadRelation(mid: mid)
+        }
         .onAppear {
             // 进页面就把倍速同步给网页；页面加载完 Coordinator 还会补一次。
             player.setRate(playbackRate)
+        }
+        .onChange(of: player.qualityFailure) { notice in
+            guard let notice else { return }
+            showToast(notice)
+            player.clearQualityFailure()
         }
         .onDisappear {
             // 网页每 8 秒自己报一次进度，这里再兜一次，别把最后几秒丢了。
@@ -207,6 +235,126 @@ struct VideoDetailView: View {
         }
     }
 
+    // MARK: - 清晰度
+
+    /// 按钮上写「实际在播」的档位：没权限被回落时，显示回落后的真实档位才不误导。
+    private var qualityLabel: String {
+        (player.actualQuality ?? player.quality).short
+    }
+
+    private var qualityChip: some View {
+        Button {
+            isQualityPresented = true
+        } label: {
+            HStack(spacing: 3) {
+                Text(qualityLabel)
+                    .font(.system(size: 11, weight: .semibold))
+                    .monospacedDigit()
+                Image(systemName: "chevron.down")
+                    .font(.system(size: 7.5, weight: .bold))
+            }
+            .foregroundStyle(Color.white)
+            .padding(.horizontal, 9)
+            .padding(.vertical, 6)
+            .background(Color.black.opacity(0.45), in: Capsule())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel("播放清晰度，当前 \(qualityLabel)，点开可切换")
+        .sheet(isPresented: $isQualityPresented) { qualitySheet }
+    }
+
+    private var qualitySheet: some View {
+        NavigationStack {
+            List {
+                Section {
+                    ForEach(PlayerQuality.all) { item in
+                        Button {
+                            selectQuality(item)
+                        } label: {
+                            qualityRow(item)
+                        }
+                        .buttonStyle(.plain)
+                    }
+                } footer: {
+                    Text(qualityFootnote)
+                }
+            }
+            .navigationTitle("清晰度")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .confirmationAction) {
+                    Button("完成") { isQualityPresented = false }
+                }
+            }
+        }
+        .presentationDetents([.medium])
+    }
+
+    private func qualityRow(_ item: PlayerQuality) -> some View {
+        let selected = item.qn == player.quality.qn
+        let playing = player.actualQuality?.qn == item.qn
+
+        return HStack(spacing: 8) {
+            VStack(alignment: .leading, spacing: 2) {
+                HStack(spacing: 5) {
+                    Text(item.name)
+                        .font(.system(size: 14, weight: selected ? .semibold : .regular))
+                        .foregroundStyle(Color.primary)
+                    if let badge = item.badge {
+                        Text(badge)
+                            .font(.system(size: 9.5, weight: .semibold))
+                            .foregroundStyle(item.requiresVip ? Theme.levelGold : Theme.accent)
+                            .padding(.horizontal, 5)
+                            .padding(.vertical, 1.5)
+                            .background(
+                                (item.requiresVip ? Theme.levelGold : Theme.accent).opacity(0.14),
+                                in: Capsule()
+                            )
+                    }
+                }
+                Text(playing ? "\(item.note) · 当前在播" : item.note)
+                    .font(.system(size: 11))
+                    .foregroundStyle(playing ? Theme.accent : Color.secondary)
+            }
+
+            Spacer(minLength: 6)
+
+            if selected {
+                Image(systemName: "checkmark")
+                    .font(.system(size: 13, weight: .semibold))
+                    .foregroundStyle(Theme.accent)
+            }
+        }
+        .contentShape(Rectangle())
+        .padding(.vertical, 2)
+    }
+
+    private var qualityFootnote: String {
+        if let actual = player.actualQuality, actual.qn != player.quality.qn {
+            return "当前实际在播 \(actual.name)，不是所选档位：可能权限不足、片源没有这一档，或在官方控件里手动改过。再选一次会重新应用。"
+        }
+        return "默认 720P（画质与流量的折中档）。档位受登录态与大会员权限约束，没权限的会自动回落；选择跨视频记住。"
+    }
+
+    private func selectQuality(_ item: PlayerQuality) {
+        let sameAsStored = item.qn == player.quality.qn
+        if sameAsStored {
+            // 同一档再点一次：不是「没反应」，而是重新应用一遍 —— 档位被回落、
+            // 或用户在官方控件里手动改过之后，「再选一次」是最自然的纠正动作。
+            player.retryQuality()
+        } else {
+            player.setQuality(item)
+        }
+        isQualityPresented = false
+
+        if sameAsStored {
+            showToast("正在重新应用 \(item.name)")
+            return
+        }
+        let suffix = item.requiresVip ? "，没权限会自动回落" : ""
+        showToast("清晰度已切到 \(item.name)\(suffix)")
+    }
+
     /// 这条视频是不是已经作为主链接 / 备用链接存在追番列表里。
     private var isTracked: Bool {
         animeStore.items.contains { item in
@@ -262,14 +410,166 @@ struct VideoDetailView: View {
             VStack(alignment: .leading, spacing: 2) {
                 Text(detail?.owner.name ?? video.ownerName)
                     .font(.subheadline.weight(.medium))
-                if let date = detail?.publishDateText {
-                    Text(date)
+                    .lineLimit(1)
+                if let meta = ownerMeta {
+                    Text(meta)
                         .font(.caption2)
                         .foregroundStyle(.secondary)
+                        .lineLimit(1)
                 }
             }
 
-            Spacer(minLength: 0)
+            Spacer(minLength: 6)
+
+            followControl
+        }
+    }
+
+    /// 头像下那行小字：发布时间 + 关注态（能拿到分组就一起写出来）。
+    private var ownerMeta: String? {
+        var parts: [String] = []
+        if let date = detail?.publishDateText { parts.append(date) }
+        if let followMeta { parts.append(followMeta) }
+        return parts.isEmpty ? nil : parts.joined(separator: " · ")
+    }
+
+    private var followMeta: String? {
+        guard let relation else { return nil }
+        guard relation.isFollowing else { return "未关注" }
+
+        let state = relation.isMutual ? "互相关注" : "已关注"
+        guard let tagId = relation.primaryTagId else { return "\(state) · 默认分组" }
+        // 分组名要另外拉一次 tags；没拉到就只写关注态，别把 tagid 摊给用户看。
+        guard let name = groups.first(where: { $0.id == tagId })?.name else { return state }
+        return "\(state) · 分组「\(name)」"
+    }
+
+    // MARK: - 关注 / 取关
+
+    @ViewBuilder
+    private var followControl: some View {
+        if let relation {
+            Button {
+                openFollowSheet()
+            } label: {
+                followBadge(following: relation.isFollowing)
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel(relation.isFollowing ? "已关注，点开管理分组" : "关注这位 UP 主")
+            .sheet(isPresented: $isFollowSheetPresented) {
+                FollowGroupSheet(
+                    mid: relation.mid,
+                    upName: detail?.owner.name ?? video.ownerName,
+                    groups: groups,
+                    initial: relation
+                ) { updated, message in
+                    let previous = self.relation
+                    self.relation = updated
+                    relationError = nil
+                    // 弹层的 shows 由父视图这个标志兜底：写成功时父视图会重算，
+                    // 只靠弹层里的 dismiss() 偶尔会留下一个空壳。
+                    isFollowSheetPresented = false
+                    showToast(message)
+                    // 分组角标在服务里本地加减（关注 +1、取关 -1、换组两个分组各动一次），
+                    // 首页收到通知立刻刷新；同时作废成员名单，新关注的 UP 不用等 TTL 才进流。
+                    Task {
+                        await FollowFeedService.shared.applyRelationChange(from: previous, to: updated)
+                        await loadGroups()
+                    }
+                }
+            }
+        } else if isRelationLoading {
+            ProgressView()
+                .controlSize(.small)
+                .frame(width: 52)
+                .accessibilityLabel("正在获取关注状态")
+        } else if relationError != nil {
+            Button {
+                guard let mid = detail?.owner.mid else { return }
+                Task { await loadRelation(mid: mid) }
+            } label: {
+                followBadge(following: false, retry: true)
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel("关注状态没取到，点一下重试")
+        }
+    }
+
+    private func followBadge(following: Bool, retry: Bool = false) -> some View {
+        HStack(spacing: 3) {
+            if retry {
+                Image(systemName: "arrow.clockwise")
+                    .font(.system(size: 10, weight: .semibold))
+            } else if following {
+                Image(systemName: "checkmark")
+                    .font(.system(size: 10, weight: .semibold))
+            }
+            Text(retry ? "重试" : (following ? "已关注" : "关注"))
+                .font(.system(size: 12.5, weight: .semibold))
+            if following {
+                Image(systemName: "chevron.down")
+                    .font(.system(size: 8, weight: .bold))
+            }
+        }
+        .foregroundStyle(following ? Color.secondary : Color.white)
+        .padding(.horizontal, 12)
+        .padding(.vertical, 7)
+        .background {
+            if following {
+                Capsule().stroke(Color.secondary.opacity(0.35), lineWidth: 1)
+            } else {
+                Capsule().fill(Theme.accent)
+            }
+        }
+        .contentShape(Capsule())
+    }
+
+    /// 打开分组弹层。分组列表还没拿到就在后台补一次 —— 弹层里至少还有「默认分组」可用。
+    private func openFollowSheet() {
+        isFollowSheetPresented = true
+        guard groups.isEmpty else { return }
+        Task { await loadGroups() }
+    }
+
+    /// 关注态的刷新键：UP 的 mid + 当前账号。任一变化都要重取。
+    private var relationKey: String? {
+        guard let mid = detail?.owner.mid else { return nil }
+        return "\(mid)-\(CredentialStore.shared.activeMid ?? 0)"
+    }
+
+    @MainActor
+    private func loadRelation(mid: Int64) async {
+        guard CredentialStore.shared.activeMid != nil else {
+            // 没登录就不显示关注按钮，也不报错：详情页本身不要求登录。
+            relation = nil
+            relationError = nil
+            return
+        }
+
+        isRelationLoading = true
+        defer { isRelationLoading = false }
+
+        do {
+            let state = try await RelationService.shared.state(mid: mid)
+            relation = state
+            relationError = nil
+        } catch {
+            SafeLog.error(error)
+            relationError = error.localizedDescription
+        }
+
+        // 分组名要给头像下面那行小字和弹层用，跟「关注态取没取到」无关，所以放在 catch 外面：
+        // `FollowFeedService` 有 5 分钟缓存（按账号隔离），连着看几条视频不会重复打 tags。
+        await loadGroups()
+    }
+
+    @MainActor
+    private func loadGroups() async {
+        do {
+            groups = try await FollowFeedService.shared.groups()
+        } catch {
+            // 分组拉不到不影响关注本身，弹层里退回「默认分组」。
+            SafeLog.error(error)
         }
     }
 
@@ -378,6 +678,299 @@ private struct RelatedVideoRow: View {
             .frame(maxWidth: .infinity, minHeight: 70, alignment: .topLeading)
         }
         .contentShape(Rectangle())
+    }
+}
+
+/// 关注 / 换分组 / 取关的弹层。
+///
+/// B 站一个 UP 同一时间只归一个分组（`tagid` 只有一个），所以选项是单选，不是多选。
+/// 「取消关注」放在左下角：它比「保存分组」更不可逆，不该和主操作并排等权。
+///
+/// 这是 App 里第一个会写服务端数据的弹层，所以失败必须停在原地给出可重试的提示 ——
+/// 直接关掉弹层会让人以为关注上了。
+private struct FollowGroupSheet: View {
+    let mid: Int64
+    let upName: String
+    /// 进弹层时的状态：用来判断这次是「新关注」还是「换分组」，也用来写提示文案。
+    let initial: RelationState
+    var onFinish: (RelationState, String) -> Void
+
+    @Environment(\.dismiss) private var dismiss
+    @State private var state: RelationState
+    @State private var selection: Int64
+    @State private var isSubmitting = false
+    @State private var error: String?
+    /// 分组列表自己持一份：详情页传进来的可能是空数组（tags 还没回来），
+    /// 弹层打开后再补一次，不然用户只能选「默认分组」。
+    @State private var groupList: [FollowGroup]
+    @State private var isLoadingGroups = false
+
+    private let accent = Theme.accent
+
+    init(
+        mid: Int64,
+        upName: String,
+        groups: [FollowGroup],
+        initial: RelationState,
+        onFinish: @escaping (RelationState, String) -> Void
+    ) {
+        self.mid = mid
+        self.upName = upName
+        self.initial = initial
+        self.onFinish = onFinish
+        _state = State(initialValue: initial)
+        _selection = State(initialValue: initial.primaryTagId ?? 0)
+        _groupList = State(initialValue: groups)
+    }
+
+    var body: some View {
+        NavigationStack {
+            List {
+                Section {
+                    HStack(alignment: .top, spacing: 9) {
+                        Image(systemName: state.isFollowing ? "checkmark.circle.fill" : "person.badge.plus")
+                            .font(.system(size: 15))
+                            .foregroundStyle(state.isFollowing ? accent : Color.secondary)
+                        VStack(alignment: .leading, spacing: 3) {
+                            Text(upName)
+                                .font(.system(size: 14, weight: .medium))
+                                .lineLimit(1)
+                            Text(state.isFollowing
+                                 ? "换分组只改归类，不会掉关注。"
+                                 : "关注后，TA 的新投稿会出现在首页的这个分组里。")
+                                .font(.system(size: 11.5))
+                                .foregroundStyle(Color.secondary)
+                                .fixedSize(horizontal: false, vertical: true)
+                        }
+                    }
+                    .padding(.vertical, 2)
+                }
+
+                Section {
+                    ForEach(options) { option in
+                        Button {
+                            selection = option.id
+                        } label: {
+                            optionRow(option)
+                        }
+                        .buttonStyle(.plain)
+                    }
+                } header: {
+                    Text("关注分组")
+                } footer: {
+                    if isLoadingGroups {
+                        Text("正在获取分组列表…")
+                    } else if options.count <= 1 {
+                        Text("分组列表没取到，这次只能归到「默认分组」；网络恢复后重新打开可以再选。")
+                    } else {
+                        Text("一个 UP 只归一个分组；「全部关注」是聚合视图，不作为归类项。")
+                    }
+                }
+
+                if let error {
+                    Section {
+                        Text(error)
+                            .font(.system(size: 12))
+                            .foregroundStyle(Theme.linkDead)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                }
+            }
+            .navigationTitle(state.isFollowing ? "关注分组" : "关注到分组")
+            .navigationBarTitleDisplayMode(.inline)
+            .safeAreaInset(edge: .bottom) { footerBar }
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button("关闭") { dismiss() }
+                }
+            }
+            .task { await loadGroupsIfNeeded() }
+        }
+        .presentationDetents([.medium, .large])
+    }
+
+    /// 可选项 = 账号里的真实分组 + 「默认分组」。
+    private var options: [FollowGroup] {
+        var list = groupList.filter { !$0.isAll }
+        list.append(FollowGroup(id: 0, name: "默认分组", count: nil))
+        return list
+    }
+
+    @MainActor
+    private func loadGroupsIfNeeded() async {
+        guard options.count <= 1 else { return }
+        isLoadingGroups = true
+        defer { isLoadingGroups = false }
+        if let list = try? await FollowFeedService.shared.groups() {
+            groupList = list
+        }
+    }
+
+    /// 已关注时，选中的分组没变就没必要发写请求。
+    private var changed: Bool {
+        guard state.isFollowing else { return true }
+        return (state.primaryTagId ?? 0) != selection
+    }
+
+    private func optionRow(_ option: FollowGroup) -> some View {
+        let selected = option.id == selection
+
+        return HStack(spacing: 10) {
+            VStack(alignment: .leading, spacing: 2) {
+                Text(option.name)
+                    .font(.system(size: 14, weight: selected ? .semibold : .regular))
+                    .foregroundStyle(Color.primary)
+                Text(option.id == 0 ? "不细分" : (option.count.map { "\($0) 位" } ?? ""))
+                    .font(.system(size: 11))
+                    .foregroundStyle(Color.secondary)
+            }
+
+            Spacer(minLength: 6)
+
+            if selected {
+                Image(systemName: "checkmark")
+                    .font(.system(size: 13, weight: .semibold))
+                    .foregroundStyle(accent)
+            }
+        }
+        .contentShape(Rectangle())
+        .padding(.vertical, 3)
+    }
+
+    private var footerBar: some View {
+        HStack(spacing: 10) {
+            if isSubmitting {
+                ProgressView()
+                    .controlSize(.small)
+            }
+
+            if state.isFollowing {
+                Button {
+                    submit(unfollow: true)
+                } label: {
+                    Text("取消关注")
+                        .font(.system(size: 14, weight: .medium))
+                        .foregroundStyle(Theme.signOut)
+                        .frame(maxWidth: .infinity)
+                        .padding(.vertical, 11)
+                        .background {
+                            RoundedRectangle(cornerRadius: 10, style: .continuous)
+                                .stroke(Theme.signOut.opacity(0.35), lineWidth: 1)
+                        }
+                }
+                .buttonStyle(.plain)
+                .disabled(isSubmitting)
+
+                Button {
+                    submit(unfollow: false)
+                } label: {
+                    primaryLabel("保存分组", enabled: changed)
+                }
+                .buttonStyle(.plain)
+                .disabled(isSubmitting || !changed)
+            } else {
+                Button {
+                    dismiss()
+                } label: {
+                    Text("取消")
+                        .font(.system(size: 14, weight: .medium))
+                        .foregroundStyle(Color.secondary)
+                        .frame(maxWidth: .infinity)
+                        .padding(.vertical, 11)
+                        .background {
+                            RoundedRectangle(cornerRadius: 10, style: .continuous)
+                                .stroke(Color.secondary.opacity(0.3), lineWidth: 1)
+                        }
+                }
+                .buttonStyle(.plain)
+
+                Button {
+                    submit(unfollow: false)
+                } label: {
+                    primaryLabel("关注", enabled: true)
+                }
+                .buttonStyle(.plain)
+                .disabled(isSubmitting)
+            }
+        }
+        .padding(.horizontal, 16)
+        .padding(.vertical, 10)
+        .background(Material.bar)
+    }
+
+    private func primaryLabel(_ title: String, enabled: Bool) -> some View {
+        Text(title)
+            .font(.system(size: 14, weight: .semibold))
+            .foregroundStyle(Color.white)
+            .frame(maxWidth: .infinity)
+            .padding(.vertical, 11)
+            .background {
+                RoundedRectangle(cornerRadius: 10, style: .continuous)
+                    .fill(accent.opacity(enabled ? 1 : 0.4))
+            }
+    }
+
+    private func submit(unfollow: Bool) {
+        guard !isSubmitting else { return }
+        isSubmitting = true
+        error = nil
+
+        // 先把参数取出来再起 Task：Task 不保证继承主线程上下文，@State 只在主线程读。
+        let requestedTagId: Int64? = selection > 0 ? selection : nil
+        let isUnfollowing = unfollow
+
+        Task {
+            do {
+                let updated: RelationState
+                if isUnfollowing {
+                    updated = try await RelationService.shared.unfollow(mid: mid)
+                } else {
+                    updated = try await RelationService.shared.follow(mid: mid, tagId: requestedTagId)
+                }
+                let message = summary(for: updated, unfollow: isUnfollowing, requestedTagId: requestedTagId)
+
+                await MainActor.run {
+                    isSubmitting = false
+                    UINotificationFeedbackGenerator().notificationOccurred(.success)
+                    onFinish(updated, message)
+                    dismiss()
+                }
+            } catch {
+                await MainActor.run {
+                    isSubmitting = false
+                    self.error = "没成功：\(error.localizedDescription) 可以直接再点一次。"
+                    UINotificationFeedbackGenerator().notificationOccurred(.error)
+                }
+            }
+        }
+    }
+
+    private func summary(for updated: RelationState, unfollow: Bool, requestedTagId: Int64?) -> String {
+        if unfollow || !updated.isFollowing {
+            return "已取消关注「\(upName)」"
+        }
+
+        // 写接口成功不等于分组改成功：服务端可能不认这一次归类。以返回值为准，别谎报。
+        let landed = updated.primaryTagId ?? 0
+        if landed != (requestedTagId ?? 0) {
+            if let name = groupName(updated.primaryTagId) {
+                return "已关注「\(upName)」，但分组仍是「\(name)」"
+            }
+            return "已关注「\(upName)」，分组没有改动"
+        }
+
+        guard let name = groupName(updated.primaryTagId) else {
+            return initial.isFollowing ? "已更新「\(upName)」的分组" : "已关注「\(upName)」"
+        }
+        return initial.isFollowing
+            ? "已把「\(upName)」移到「\(name)」"
+            : "已关注「\(upName)」，归到「\(name)」"
+    }
+
+    /// 分组名：默认分组（tagid 0 / 没有）给固定文案，其余去分组列表里查。
+    private func groupName(_ tagId: Int64?) -> String? {
+        guard let tagId, tagId > 0 else { return "默认分组" }
+        return groupList.first { $0.id == tagId }?.name
     }
 }
 
